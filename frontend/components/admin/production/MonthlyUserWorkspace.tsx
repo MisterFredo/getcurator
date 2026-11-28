@@ -293,7 +293,8 @@ export default function MonthlyUserWorkspace() {
           <p>Une relecture répartie en lots parallèles · Une passe de corrections au maximum.</p>
           {selected.simple_review.phase === "review" && <p>Relecture en parallèle du document enregistré…</p>}
           {selected.simple_review.phase === "repair" && <p>Correction des passages signalés…</p>}
-          {selected.simple_review.phase === "released" && <p>{selected.simple_review.repair_applied ? "Corrections ciblées enregistrées." : selected.simple_review.repair_attempted ? "Le document antérieur est conservé." : selected.simple_review.review_completed ? "Aucune passe de correction nécessaire." : "La relecture n’a pas abouti."} Le document est disponible.</p>}
+          {selected.simple_review.phase === "released" && <p>{selected.simple_review.repair_applied ? "Corrections ciblées appliquées ; contrôles techniques réussis." : selected.simple_review.repair_attempted ? "Le document antérieur est conservé." : selected.simple_review.review_completed ? "Aucune passe de correction nécessaire." : "La relecture n’a pas abouti."} Le document est disponible.</p>}
+          {selected.simple_review.repair_applied && <p className="text-slate-600">La correction ne déclenche pas de seconde relecture éditoriale.</p>}
           {selected.simple_review.notes.map((note, i) => <p key={i} className="text-amber-900">{note}</p>)}
           {!!selected.simple_review.warnings.length && <div className="text-amber-900"><p className="font-medium">Réserves de relecture</p>{selected.simple_review.warnings.map((item, i) => <p key={i}>{item.location} · {item.message}</p>)}</div>}
         </div>}
