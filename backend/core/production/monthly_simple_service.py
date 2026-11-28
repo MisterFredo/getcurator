@@ -24,6 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
+METRIC_REPAIR_REVISION = "monthly-metric-text-repair-v1"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -93,7 +94,11 @@ Corrige en UNE passe les remarques de la relecture globale, dans la langue du
 rapport. Retourne seulement des edits ciblés et les indices des issues résolues.
 Conserve toute autre partie du document. Aucun ajout de source ou de chiffre,
 aucun changement de périmètre ou de structure des pages. Pour un texte, donne
-un remplacement non vide ; pour une métrique douteuse, text=null la retire.
+un remplacement non vide ; pour une métrique non étayée, text=null la retire.
+Pour une métrique étayée dont seul le libellé, le contexte ou le qualificatif
+est erroné, text contient un objet JSON sérialisé avec exactement value,
+display_value, label, context, source_id. Conserve strictement value et source_id.
+Seuls display_value, label et context peuvent changer, selon les preuves figées.
 Les edits doivent utiliser les emplacements repairable_locations fournis.
 Chaque indice résolu doit correspondre à un passage réellement modifié.
 Si une remarque ne peut être résolue avec les preuves disponibles, conserve-la
@@ -150,7 +155,8 @@ Le texte destiné au lecteur ne mentionne ni evidence catalog, JSON, export laye
 ni protocole de citation. Les références bibliographiques relèvent du rendu.
 
 Une réserve ne résout pas un défaut numérique si la valeur sans contexte reste.
-Pour un indicateur sans preuve suffisante, utilise text=null. Corrige aussi les
+Pour un indicateur sans preuve suffisante, utilise text=null. Une correction
+de libellé doit rester strictement soutenue par la preuve existante. Corrige aussi les
 reprises signalées de cette valeur, sans déclarer résolue une issue dont le
 problème subsiste ailleurs dans les champs concernés.
 """
@@ -168,6 +174,14 @@ class Finding(Strict):
 
 class Assessment(Strict):
     issues: list[Finding] = Field(max_length=40)
+
+
+class MetricCorrection(Strict):
+    value: float = Field(allow_inf_nan=False)
+    display_value: str = Field(min_length=1, max_length=45)
+    label: str = Field(min_length=1, max_length=120)
+    context: str = Field(max_length=200)
+    source_id: str
 
 
 class Edit(Strict):
@@ -289,9 +303,19 @@ def apply_edits(document, issues, raw):
         parts = pointer.split("/")
         index, field = int(parts[2]), parts[3]
         if field == "metrics":
-            if text is not None:
-                raise ValueError("Une métrique peut être retirée, pas réinventée.")
-            removals.append((index, int(parts[4])))
+            offset = int(parts[4])
+            if text is None:
+                removals.append((index, offset))
+            else:
+                metric = MetricCorrection.model_validate_json(text).model_dump(mode="json")
+                old = document["pages"][index]["metrics"][offset]
+                if metric["value"] != old["value"] or metric["source_id"] != old["source_id"]:
+                    raise ValueError("La valeur et la source d’une métrique corrigée doivent rester identiques.")
+                if any(not metric[field].strip() for field in ("display_value", "label")):
+                    raise ValueError("Libellé et affichage de métrique non vides requis.")
+                if metric == old:
+                    raise ValueError("La correction ne modifie pas la métrique signalée.")
+                candidate["pages"][index]["metrics"][offset] = metric
             continue
         old = _locations(document)[pointer]
         if not isinstance(text, str) or not text.strip() or old.strip() == text.strip():
@@ -415,7 +439,57 @@ def _context(pid):
     if not root or root["status"] != "completed":
         return None
     review_id = _id(pid, "review/" + root["artifact_id"])
-    return root, _get(pid, review_id), _get(pid, _id(pid, "repair/" + root["artifact_id"]))
+    repair = _get(pid, _id(pid, "repair/" + root["artifact_id"]))
+    if repair:
+        recovered = _get(pid, _saved_repair_id(pid, repair))
+        if recovered:
+            repair = recovered
+    return root, _get(pid, review_id), repair
+
+
+def _saved_repair_id(pid, repair):
+    return _id(pid, "saved-repair/" + repair["artifact_id"] + "/" + METRIC_REPAIR_REVISION)
+
+
+def _release_id(pid, root, repair):
+    suffix = "/" + repair["artifact_id"] if repair and repair["request"].get("saved_repair_revalidation") else ""
+    return _id(pid, "release/" + root["artifact_id"] + suffix)
+
+
+def _recover_saved_repair(pid, repair):
+    """Reapply the saved response after the known old metric-contract rejection."""
+    if not repair or repair["status"] != "validation_failed":
+        return None
+    result = repair.get("result") or {}
+    if (result.get("error") or {}).get("message") != "Une métrique peut être retirée, pas réinventée.":
+        return None
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    aid = _saved_repair_id(pid, repair)
+    existing = _get(pid, aid)
+    if existing:
+        return existing
+    request = repair["request"]
+    corpus, parent = _parent(pid, request)
+    review = _get(pid, request["review_artifact_id"])
+    if not review or _hash(review["result"]["assessment"]) != request["assessment_sha256"]:
+        raise workflow.WorkflowConflict("La relecture a changé.")
+    recovered = {**result, "status": "completed", "error": None,
+                 "saved_response_origin": repair["artifact_id"]}
+    try:
+        raw = json.loads(text)
+        candidate, resolved = apply_edits(parent["result"]["document"], review["result"]["assessment"]["issues"], raw)
+        _validated(candidate, corpus)
+        recovered.update(document=candidate, resolved_issues=resolved, repair=raw)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        recovered.update(status="validation_failed", document=None, error={"message": str(exc)})
+    saved, _ = repo.reserve_artifact(pid, aid, "DOCUMENT", corpus.corpus_sha256,
+        {**request, "saved_repair_revalidation": METRIC_REPAIR_REVISION,
+         "saved_response_artifact_id": repair["artifact_id"], "saved_text_sha256": _hash(text)},
+        parent_id=parent["artifact_id"], ready_result=recovered)
+    state.remember(saved)
+    return saved
 
 
 def _release(pid, root, review, repair):
@@ -454,7 +528,7 @@ def _release(pid, root, review, repair):
         "review": {"passed": not blockers and not technical, "issues": blockers},
         "review_completed": review["status"] == "completed", "repair_attempted": repair is not None,
         "repair_applied": bool(repair and repair["status"] == "completed")}
-    saved, _ = repo.reserve_artifact(pid, _id(pid, "release/" + root["artifact_id"]), "REVIEW",
+    saved, _ = repo.reserve_artifact(pid, _release_id(pid, root, repair), "REVIEW",
         corpus.corpus_sha256, request, parent_id=request["document_artifact_id"], ready_result=result)
     state.remember(saved)
     return saved
@@ -465,7 +539,10 @@ def advance(pid):
     if not context:
         return False
     root, review, repair = context
-    if _get(pid, _id(pid, "release/" + root["artifact_id"])):
+    recovered = _recover_saved_repair(pid, repair)
+    if recovered:
+        repair = recovered
+    if _get(pid, _release_id(pid, root, repair)):
         return True
     corpus = load_corpus(pid)
     document = root["result"]["document"]
@@ -514,7 +591,7 @@ def detail(pid):
     if review and review["stage"] == "REVIEW_BATCH":
         from core.production.monthly_parallel_review import progress
         review_progress = progress(review)
-    release = _get(pid, _id(pid, "release/" + root["artifact_id"]))
+    release = _get(pid, _release_id(pid, root, repair))
     if release:
         result = release["result"]
         passed = result["review"]["passed"]
