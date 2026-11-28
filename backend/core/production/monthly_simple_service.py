@@ -92,7 +92,11 @@ Réponds avec issues uniquement ; une liste vide signifie aucun défaut matérie
 REPAIR_INSTRUCTIONS = """
 Corrige en UNE passe les remarques de la relecture globale, dans la langue du
 rapport. Retourne seulement des edits ciblés et les indices des issues résolues.
-Conserve toute autre partie du document. Aucun ajout de source ou de chiffre,
+Conserve toute autre partie du document. Les emplacements supplémentaires
+autorisés sur des pages partageant une preuve servent uniquement à corriger
+les reprises du même constat signalé : ne les utilise pas pour réécrire les pages.
+Vérifie les reprises dans synthèse, analyse et conclusion ; un mécanisme non
+étayé retiré d’une recommandation ne doit pas rester affirmé dans sa synthèse. Aucun ajout de source ou de chiffre,
 aucun changement de périmètre ou de structure des pages. Pour un texte, donne
 un remplacement non vide ; pour une métrique non étayée, text=null la retire.
 Pour une métrique étayée dont seul le libellé, le contexte ou le qualificatif
@@ -281,8 +285,31 @@ def review_jobs(document, corpus):
 
 def _repairable(document, issues):
     allowed = _locations(document)
-    return list(dict.fromkeys(issue["location"] for issue in issues if issue["location"] in allowed
+    targets = list(dict.fromkeys(issue["location"] for issue in issues if issue["location"] in allowed
         and re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway)|(?:paragraphs|bullets|cautions|metrics)/\d+)", issue["location"])))
+    # Related text may repeat the flagged premise in a summary or conclusion.
+    # Anchor scope to exact frozen passages of the same content, never labels.
+    sources = {source["id"]: source for source in document.get("sources", [])}
+    def witnesses(page):
+        result = set()
+        for sid in page.get("source_ids", []):
+            source = sources.get(sid) or {}
+            cid = source.get("content_id")
+            if cid:
+                result.add(("content", cid))
+            elif source.get("json_pointer"):
+                result.add(("passage", source.get("report_id"), source.get("report_version"), source["json_pointer"]))
+        return result
+    anchors = set()
+    for pointer in targets:
+        anchors.update(witnesses(document["pages"][int(pointer.split("/")[2])]))
+    for pointer in allowed:
+        if not re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway)|(?:paragraphs|bullets|cautions)/\d+)", pointer):
+            continue
+        page = document["pages"][int(pointer.split("/")[2])]
+        if page.get("layout") not in {"COVER", "SOURCES"} and anchors & witnesses(page) and pointer not in targets:
+            targets.append(pointer)
+    return targets
 
 
 def apply_edits(document, issues, raw):
