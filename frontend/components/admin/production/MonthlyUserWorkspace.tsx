@@ -8,7 +8,11 @@ import type { ProductionSourceMetadata } from "./ProductionDocumentPreview";
 import type { ProductionDocument } from "@/types/production-document";
 import type { PdfExportContext } from "@/lib/production-export";
 
-type Recipient = { id: string; name: string; company?: string | null };
+type Recipient = { id: string; name: string; company?: string | null; profile_type?: string | null };
+function recipientLabel(recipient: Recipient) {
+  const kind = recipient.profile_type?.toUpperCase();
+  return `${recipient.name}${kind === "EXPERT" ? " · Expert" : ""}${recipient.company ? ` · ${recipient.company}` : ""}`;
+}
 type Coverage = { complete: boolean; covered_days: number; expected_days: number;
   missing_days: string[]; digest_ids: string[]; period_start: string; period_end: string };
 type CoverageResult = { current: Coverage; previous: Coverage; provisional: boolean; calendar_end: string };
@@ -18,7 +22,7 @@ type Artifact = { artifact_id: string; stage: string; status: string; version_nu
   response_id?: string | null; request?: unknown; result?: unknown };
 type Monthly = {
   production_id: string; title: string; status: string; language: string;
-  monthly: { user_id: string; name: string; month: string; provisional: boolean;
+  monthly: { audience_type?: "USER" | "EXPERT"; user_id: string; name: string; month: string; provisional: boolean;
     period_start: string; period_end: string; previous_month: string;
     comparison_mode: "MONTHLY_REPORT" | "DIGESTS" | "NONE";
     reference_production_id: string | null; current_coverage: Coverage; previous_coverage: Coverage };
@@ -38,7 +42,7 @@ type Monthly = {
 
 const LABELS: Record<string, string> = {
   prepared: "Prêt à démarrer", starting: "Démarrage", planning: "Préparation du plan",
-  preparing_document: "Préparation de la rédaction", writing: "Rédaction", reviewing: "Relecture globale",
+  preparing_document: "Préparation de la rédaction", writing: "Rédaction", reviewing: "Relecture parallèle",
   correcting: "Corrections ciblées", completed: "Disponible", failed: "Intervention nécessaire",
   revalidating: "Revalidation technique du document sauvegardé",
   submission_unknown: "Acceptation à vérifier", needs_attention: "À vérifier",
@@ -209,26 +213,26 @@ export default function MonthlyUserWorkspace() {
     finally { setBusy(false); actionLock.current = false; }
   }
 
-  const recipientOptions = recipients.filter(r => `${r.name} ${r.company || ""}`.toLowerCase().includes(search.toLowerCase()));
+  const recipientOptions = recipients.filter(r => `${r.name} ${r.company || ""} ${r.profile_type || ""}`.toLowerCase().includes(search.toLowerCase()));
   const canStart = Boolean(userId && month && coverage && coverage.current.digest_ids.length
     && (coverage.current.complete || allowIncomplete) && !coverageLoading && !controlsBusy);
 
   return <div className="mx-auto max-w-[1600px] space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h1 className="text-3xl font-semibold">Monthly Users</h1>
-        <p className="mt-2 text-slate-500">Le bilan personnalisé du mois, avec évolution par rapport au mois précédent.</p></div>
+      <div><h1 className="text-3xl font-semibold">Monthly Reports</h1>
+        <p className="mt-2 text-slate-500">Bilans métier pour les utilisateurs et analyses sectorielles pour les experts, avec comparaison au mois précédent lorsque les preuves le permettent.</p></div>
       <Link className={BUTTON} href="/admin/production">Autres productions</Link>
     </header>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</p>}
     <section className={PANEL}>
       <h2 className="text-xl font-semibold">Générer un Monthly</h2>
       <div className="grid gap-4 md:grid-cols-4">
-        <label className="text-sm md:col-span-2">Utilisateur
+        <label className="text-sm md:col-span-2">Utilisateur ou expert
           <input className={`${INPUT} mb-2`} value={search} placeholder="Rechercher par nom ou société" onChange={e => setSearch(e.target.value)} />
           <select className={INPUT} value={userId} onChange={e => setUserId(e.target.value)} disabled={controlsBusy}>
-            <option value="">Choisir un utilisateur</option>
+            <option value="">Choisir un utilisateur ou un expert</option>
             {recipients.filter(r => r.id === userId || recipientOptions.some(o => o.id === r.id)).map(r =>
-              <option key={r.id} value={r.id}>{r.name}{r.company ? ` · ${r.company}` : ""}</option>)}
+              <option key={r.id} value={r.id}>{recipientLabel(r)}</option>)}
           </select>
         </label>
         <label className="text-sm">Mois<input type="month" className={INPUT} value={month} disabled={controlsBusy} onChange={e => setMonth(e.target.value)} /></label>
@@ -238,7 +242,7 @@ export default function MonthlyUserWorkspace() {
       {coverageError && <p role="alert" className="text-sm text-red-800">{coverageError}</p>}
       {coverage && <div className="rounded-lg bg-slate-50 p-4 text-sm space-y-2">
         <p><strong>{coverage.current.period_start} → {coverage.current.period_end}</strong> · {coverage.current.digest_ids.length} Digests · {coverage.current.covered_days}/{coverage.current.expected_days} jours couverts par leurs périodes.</p>
-        <p>Mois précédent : {coverage.previous.digest_ids.length} Digests · {coverage.previous.covered_days}/{coverage.previous.expected_days} jours couverts. Le dernier Monthly disponible sera utilisé en priorité s’il existe.</p>
+        <p>Mois précédent : {coverage.previous.digest_ids.length} Digests · {coverage.previous.covered_days}/{coverage.previous.expected_days} jours couverts. Le Monthly non provisoire du mois précédent sera utilisé en priorité s’il est disponible et admissible comme référence.</p>
         {coverage.provisional && <p>Le mois est en cours : la période s’arrête à la dernière journée terminée et le rapport sera provisoire.</p>}
         {!coverage.current.complete && <>
           <p className="text-amber-800">Des périodes ne sont pas couvertes. <Link href="/admin/digest" className="underline">Compléter les Digests</Link></p>
@@ -251,15 +255,15 @@ export default function MonthlyUserWorkspace() {
         <button type="button" className={PRIMARY} disabled={!canStart} onClick={() => void start()}>{busy ? "Traitement…" : "Générer / ouvrir le Monthly"}</button>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newVersion} disabled={controlsBusy} onChange={e => setNewVersion(e.target.checked)} />Créer une nouvelle version, en conservant les précédentes.</label>
       </div>
-      <p className="text-xs text-slate-500">Une présentation, une relecture en lots parallèles et, si nécessaire, une passe de corrections ciblées. Les réserves restent visibles sans bloquer l’export. Sans nouvelle version, le document existant est repris.</p>
+      <p className="text-xs text-slate-500">Une présentation, une relecture en lots parallèles et, si nécessaire, une passe de corrections ciblées. Les réserves éditoriales restent visibles ; les erreurs factuelles majeures, numériques non résolues ou techniques bloquent la mise à disposition. Sans nouvelle version, le document existant est repris.</p>
     </section>
 
     <section className={PANEL}>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Historique des Monthly Users</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Historique des Monthly Reports</h2>
         <button className={BUTTON} disabled={listLoading} onClick={() => setReload(v => v + 1)}>Actualiser la liste</button></div>
       <div className="flex flex-wrap gap-3">
-        <select aria-label="Filtrer par utilisateur" className={INPUT + " md:!w-auto"} value={filterUser} onChange={e => { setFilterUser(e.target.value); setOffset(0); }}>
-          <option value="">Tous les utilisateurs</option>{recipients.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+        <select aria-label="Filtrer par profil" className={INPUT + " md:!w-auto"} value={filterUser} onChange={e => { setFilterUser(e.target.value); setOffset(0); }}>
+          <option value="">Tous les profils</option>{recipients.map(r => <option key={r.id} value={r.id}>{recipientLabel(r)}</option>)}
         </select>
         <input type="month" aria-label="Filtrer par mois" className={INPUT + " md:!w-auto"} value={filterMonth} onChange={e => { setFilterMonth(e.target.value); setOffset(0); }} />
         <select aria-label="Filtrer par statut" className={INPUT + " md:!w-auto"} value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setOffset(0); }}>
@@ -269,7 +273,7 @@ export default function MonthlyUserWorkspace() {
       {listLoading && <p className="text-sm text-slate-500">Chargement…</p>}
       {!listLoading && !rows.length && <p className="text-sm text-slate-500">Aucun Monthly pour ces filtres.</p>}
       <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500">
-        <th className="p-3">Utilisateur</th><th className="p-3">Mois</th><th className="p-3">Langue</th><th className="p-3">Statut</th><th className="p-3">Créé le</th><th className="p-3" />
+        <th className="p-3">Profil</th><th className="p-3">Mois</th><th className="p-3">Langue</th><th className="p-3">Statut</th><th className="p-3">Créé le</th><th className="p-3" />
       </tr></thead><tbody>{rows.map(row => <tr key={row.production_id} className="border-b">
         <td className="p-3 font-medium">{row.name}</td><td className="p-3">{row.month}{row.provisional ? " · provisoire" : ""}</td>
         <td className="p-3">{row.language.toUpperCase()}</td><td className="p-3">{LABELS[row.status] || row.status}</td>
@@ -281,7 +285,7 @@ export default function MonthlyUserWorkspace() {
 
     {selected && <section className="space-y-5">
       <div className={PANEL}>
-        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">{selected.monthly.name} · {selected.monthly.month}{selected.monthly.provisional ? " · Provisoire" : ""}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">{selected.monthly.name}{selected.monthly.audience_type === "EXPERT" ? " · Expert" : ""} · {selected.monthly.month}{selected.monthly.provisional ? " · Provisoire" : ""}</h2>
           <button className={BUTTON} disabled={controlsBusy} onClick={() => void refresh()}>Actualiser / reprendre</button></div>
         <p role="status" className="font-medium text-emerald-800">{selected.queue?.queued ? "En attente d’un créneau de production" : (selected.status === "completed" && (selected.simple_review?.warnings.length || selected.simple_review?.notes.length) ? "Disponible avec réserves" : LABELS[selected.status] || selected.status)}</p>
         {selected.queue?.queued && <p className="text-sm text-slate-500">La demande est enregistrée ; elle démarrera dès qu’un créneau sera disponible.</p>}
