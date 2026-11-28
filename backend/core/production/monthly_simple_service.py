@@ -21,6 +21,9 @@ POLICY = "MONTHLY_SIMPLE_V1"
 REVIEW_KIND = POLICY + "_REVIEW"
 REPAIR_KIND = POLICY + "_REPAIR"
 RELEASE_KIND = POLICY + "_RELEASE"
+PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
+PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v1"
+PAGES_PER_REVIEW = 3
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -148,6 +151,52 @@ def _locations(document):
             for j, value in enumerate(page.get(field) or []):
                 values[f"/pages/{i}/{field}/{j}"] = value
     return values
+
+
+def review_jobs(document, corpus):
+    """Partition page ownership; send only each group's evidence and context.
+
+    Cross-page review receives the document but no repeated analytical corpus.
+    There is no second editorial round after the single repair pass.
+    """
+    from core.production.monthly_runtime import compact_brief
+    proof = review_input(document, corpus)
+    brief = compact_brief(proof["brief"])
+    locations = _locations(document)
+    jobs = []
+    for offset in range(0, len(document["pages"]), PAGES_PER_REVIEW):
+        indices = list(range(offset, min(offset + PAGES_PER_REVIEW, len(document["pages"]))))
+        pages = [{"page_index": i, "page": copy.deepcopy(document["pages"][i])} for i in indices]
+        refs = {sid for i in indices for sid in document["pages"][i]["source_ids"]}
+        evidence, contexts, seen = [], [], {}
+        for original in proof["cited_evidence"]:
+            if original["source"]["id"] not in refs:
+                continue
+            item = copy.deepcopy(original)
+            context = item.pop("content_context", None)
+            if context is not None:
+                key = _hash(context)
+                if key not in seen:
+                    seen[key] = f"context-{len(contexts) + 1}"
+                    contexts.append({"context_ref": seen[key], "content": context})
+                item["content_context_ref"] = seen[key]
+            evidence.append(item)
+        owned = [loc for loc in locations if any(loc.startswith(f"/pages/{i}/") for i in indices)]
+        jobs.append(("REVIEW_PAGE", {"review_contract": PARALLEL_CONTRACT, "brief": brief,
+            "document_title": document["title"], "document_subtitle": document["subtitle"],
+            "page_indices": indices, "pages": pages, "locations": owned,
+            "cited_evidence": evidence, "content_contexts": contexts}))
+    previous = []
+    for report in proof.get("previous_report_context") or []:
+        reference = report.get("document") or {}
+        previous.append({"subject": report.get("subject"), "document": {
+            "title": reference.get("title"), "subtitle": reference.get("subtitle"),
+            "pages": [{key: page.get(key) for key in ("page_id", "title", "paragraphs", "bullets", "takeaway", "cautions")}
+                      for page in reference.get("pages") or []]}})
+    jobs.append(("REVIEW_CROSS", {"review_contract": PARALLEL_CONTRACT, "brief": brief,
+        "document": copy.deepcopy(document), "previous_report_context": previous,
+        "locations": list(locations)}))
+    return jobs
 
 
 def _repairable(document, issues):
@@ -359,17 +408,15 @@ def advance(pid):
             if root["corpus_sha256"] != corpus.corpus_sha256:
                 raise ValueError("Le socle ne correspond plus au document.")
             _validated(document, corpus)
-            proof = review_input(document, corpus)
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             saved, _ = repo.reserve_artifact(pid, _id(pid, "review/" + root["artifact_id"]), "REVIEW",
                 corpus.corpus_sha256, {"kind": REVIEW_KIND, "document_artifact_id": root["artifact_id"]},
                 parent_id=root["artifact_id"], ready_result={"status": "validation_failed", "error": {"message": str(exc)}})
             state.remember(saved)
             return True
-        request = {"kind": REVIEW_KIND, "policy": POLICY, "document_artifact_id": root["artifact_id"],
-            "document_sha256": _hash(document), "corpus_sha256": corpus.corpus_sha256}
-        return bool(_submit(pid, _id(pid, "review/" + root["artifact_id"]), "REVIEW", request,
-            proof, Assessment, REVIEW_INSTRUCTIONS))
+        from core.production.monthly_parallel_review import start_simple_review
+        start_simple_review(pid, _id(pid, "review/" + root["artifact_id"]), root["artifact_id"])
+        return True
     if review["status"] in repo.ACTIVE or (repair and repair["status"] in repo.ACTIVE):
         return True
     issues = ((review.get("result") or {}).get("assessment") or {}).get("issues") or []
@@ -391,12 +438,16 @@ def detail(pid):
     for row in _rows(pid):
         if row["status"] in repo.ACTIVE:
             active = _get(pid, row["artifact_id"])
-            if active.get("request", {}).get("kind") not in {REVIEW_KIND, REPAIR_KIND}:
+            if active.get("request", {}).get("kind") not in {REVIEW_KIND, REPAIR_KIND, PARALLEL_REVIEW_KIND}:
                 return None
     context = _context(pid)
     if not context:
         return None
     root, review, repair = context
+    review_progress = None
+    if review and review["stage"] == "REVIEW_BATCH":
+        from core.production.monthly_parallel_review import progress
+        review_progress = progress(review)
     release = _get(pid, _id(pid, "release/" + root["artifact_id"]))
     if release:
         result = release["result"]
@@ -405,10 +456,12 @@ def detail(pid):
         return {"status": "completed" if passed else "failed", "document_artifact_id": did,
             "document": _get(pid, did)["result"]["document"] if passed else None,
             "error": None if passed else {"message": result["technical_error"] or "Erreur factuelle majeure ou chiffre sans contexte à corriger.", "issues": result["blockers"]},
+            "review_progress": review_progress,
             "simple_review": {**result, "phase": "released" if passed else "blocked"}}
     phase = repair or review
     status = "correcting" if repair else "reviewing"
     if phase and phase["status"] in {"STARTING", "SUBMISSION_UNKNOWN"}:
         status = "submission_unknown" if phase["status"] == "SUBMISSION_UNKNOWN" else "starting"
     return {"status": status, "document": None, "document_artifact_id": None, "error": None,
+        "review_progress": review_progress,
         "simple_review": {"policy": POLICY, "phase": "repair" if repair else "review", "warnings": [], "notes": [], "blockers": []}}
