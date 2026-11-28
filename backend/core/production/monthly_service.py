@@ -442,7 +442,7 @@ def _detail_view(production_id):
             "latest_artifact": latest, "error": error, "document_attempts": attempts,
             "retry_budget": budget or None, "correction_progress": correction_progress,
             "simple_review": simple_view["simple_review"] if simple_view else None,
-            "review_progress": None if simple_view else review_progress(latest), "queue": monthly_queue.position(production_id),
+            "review_progress": simple_view.get("review_progress") if simple_view else review_progress(latest), "queue": monthly_queue.position(production_id),
             "last_activity": latest.get("updated_at") if latest else production["created_at"],
             "source_metadata": source_metadata,
             "export_context": {"subject": f"Monthly-{metadata['name']}",
