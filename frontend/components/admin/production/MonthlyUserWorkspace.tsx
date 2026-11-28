@@ -28,6 +28,9 @@ type Monthly = {
   export_context: PdfExportContext; source_metadata: ProductionSourceMetadata;
   queue?: { queued: boolean; running: boolean; max_reports: number };
   last_activity?: string | null;
+  review_progress?: { pages_total: number; pages_completed: number; pages_reused: number;
+    groups_total?: number; groups_completed?: number; checks_running: number; checks_waiting: number;
+    cross_status: string; started_at: string | null; updated_at: string | null; finished_at?: string | null } | null;
   simple_review?: { phase: string; review_completed?: boolean; repair_attempted?: boolean; repair_applied?: boolean;
     warnings: { location: string; message: string }[]; notes: string[];
     blockers: { location: string; message: string }[] } | null;
@@ -248,7 +251,7 @@ export default function MonthlyUserWorkspace() {
         <button type="button" className={PRIMARY} disabled={!canStart} onClick={() => void start()}>{busy ? "Traitement…" : "Générer / ouvrir le Monthly"}</button>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newVersion} disabled={controlsBusy} onChange={e => setNewVersion(e.target.checked)} />Créer une nouvelle version, en conservant les précédentes.</label>
       </div>
-      <p className="text-xs text-slate-500">Une présentation, une relecture globale et, si nécessaire, une passe de corrections ciblées. Les réserves restent visibles sans bloquer l’export. Sans nouvelle version, le document existant est repris.</p>
+      <p className="text-xs text-slate-500">Une présentation, une relecture en lots parallèles et, si nécessaire, une passe de corrections ciblées. Les réserves restent visibles sans bloquer l’export. Sans nouvelle version, le document existant est repris.</p>
     </section>
 
     <section className={PANEL}>
@@ -283,12 +286,19 @@ export default function MonthlyUserWorkspace() {
         <p role="status" className="font-medium text-emerald-800">{selected.queue?.queued ? "En attente d’un créneau de production" : (selected.status === "completed" && (selected.simple_review?.warnings.length || selected.simple_review?.notes.length) ? "Disponible avec réserves" : LABELS[selected.status] || selected.status)}</p>
         {selected.queue?.queued && <p className="text-sm text-slate-500">La demande est enregistrée ; elle démarrera dès qu’un créneau sera disponible.</p>}
         {selected.simple_review && <div className="rounded-lg bg-slate-50 p-3 text-sm space-y-2">
-          <p>Une relecture globale · Une passe de corrections au maximum · Aucune boucle de réécriture.</p>
-          {selected.simple_review.phase === "review" && <p>Relecture du document enregistré…</p>}
+          <p>Une relecture répartie en lots parallèles · Une passe de corrections au maximum.</p>
+          {selected.simple_review.phase === "review" && <p>Relecture en parallèle du document enregistré…</p>}
           {selected.simple_review.phase === "repair" && <p>Correction des passages signalés…</p>}
           {selected.simple_review.phase === "released" && <p>{selected.simple_review.repair_applied ? "Corrections ciblées enregistrées." : selected.simple_review.repair_attempted ? "Le document antérieur est conservé." : selected.simple_review.review_completed ? "Aucune passe de correction nécessaire." : "La relecture n’a pas abouti."} Le document est disponible.</p>}
           {selected.simple_review.notes.map((note, i) => <p key={i} className="text-amber-900">{note}</p>)}
           {!!selected.simple_review.warnings.length && <div className="text-amber-900"><p className="font-medium">Réserves de relecture</p>{selected.simple_review.warnings.map((item, i) => <p key={i}>{item.location} · {item.message}</p>)}</div>}
+        </div>}
+        {selected.review_progress && <div className="rounded-lg border border-emerald-100 bg-emerald-50 p-3 text-sm space-y-1" aria-live="polite">
+          <p>{selected.review_progress.pages_completed}/{selected.review_progress.pages_total} pages relues
+            {selected.review_progress.groups_total ? ` · ${selected.review_progress.groups_completed || 0}/${selected.review_progress.groups_total} lots terminés` : ""}
+            {selected.review_progress.pages_reused ? ` · ${selected.review_progress.pages_reused} pages réutilisées` : ""}</p>
+          <p>{selected.review_progress.checks_running} contrôles actifs · {selected.review_progress.checks_waiting} en attente · Cohérence entre pages : {selected.review_progress.cross_status === "completed" ? "terminée" : selected.review_progress.cross_status === "pending" ? "en attente" : selected.review_progress.cross_status === "queued" ? "en file" : selected.review_progress.cross_status === "in_progress" ? "en cours" : selected.review_progress.cross_status}</p>
+          {selected.review_progress.started_at && selected.review_progress.finished_at && <p>Durée observée de la relecture : {Math.max(0, Math.round((Date.parse(selected.review_progress.finished_at) - Date.parse(selected.review_progress.started_at)) / 1000))} s.</p>}
         </div>}
         <p className="text-sm">Période : {selected.monthly.period_start} → {selected.monthly.period_end} · {selected.language.toUpperCase()} · {selected.document_attempts} versions du document.</p>
         <p className="text-sm">Référence : {selected.monthly.comparison_mode === "MONTHLY_REPORT" ? `Monthly de ${selected.monthly.previous_month}`
