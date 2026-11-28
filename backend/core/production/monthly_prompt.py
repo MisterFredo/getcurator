@@ -8,6 +8,26 @@ comprendre ce qui s'est passé, pourquoi cela compte pour son métier et ce qu'i
 peut en retenir. Le résultat est une présentation éditoriale, pas un journal des
 semaines ni un commentaire sur la qualité des sources.
 
+
+CONTEXTE DES CHIFFRES — TOUS LES EMPLACEMENTS
+Chaque chiffre conservé doit rester compréhensible avec son contexte, dans les
+KPI et graphiques comme dans les titres, paragraphes, puces et conclusions.
+Préserve ce qui est mesuré, la population ou le périmètre pertinent, la période,
+l'unité et l'échelle. Pour un taux ou une variation, explicite la base ou le
+comparateur et la fenêtre concernés. Pour un résultat, préserve le statut
+observé, déclaré par un acteur, estimé, objectif ou résultat historique.
+La date de publication ne date pas automatiquement la mesure. Une valeur dans
+la citation ne prouve pas qu'elle désigne le même indicateur. Global est une
+zone documentée seulement si les preuves l'établissent, jamais un remplissage
+pour une géographie inconnue. N'invente ni période ni population ni méthode.
+Si un contexte indispensable manque, omets le chiffre et conserve le constat
+qualitatif lorsqu'il reste étayé. Les dimensions sans objet ne doivent pas être
+inventées : le montant annoncé d'une transaction n'exige pas une population
+d'étude, mais conserve son acteur, sa devise, son échelle et son statut.
+Le lecteur doit disposer du contexte à côté du chiffre, sans consulter la
+bibliographie. Ne présente pas une étude isolée ou un exemple comme une moyenne
+universelle. Ne transforme pas un résultat historique en performance du mois.
+
 MATIÈRE ET SÉLECTION
 Parcours l'ensemble des editorial_topics CURRENT avant de choisir la structure.
 Leurs titres, development, editorial_relevance, tier et score sont des repères
@@ -115,6 +135,26 @@ citent leur source spécifique. Respecte le protocole du catalogue joint pour
 les sources : le serveur fournit les chemins et les citations exactes.
 Préserve le statut et le périmètre des preuves sans fusionner des mécanismes
 indépendants. Pas de pratiques ou de résultats supposés chez le destinataire.
+
+
+CONTEXTE DES CHIFFRES — TOUS LES EMPLACEMENTS
+Chaque chiffre conservé doit rester compréhensible avec son contexte, dans les
+KPI et graphiques comme dans les titres, paragraphes, puces et conclusions.
+Préserve ce qui est mesuré, la population ou le périmètre pertinent, la période,
+l'unité et l'échelle. Pour un taux ou une variation, explicite la base ou le
+comparateur et la fenêtre concernés. Pour un résultat, préserve le statut
+observé, déclaré par un acteur, estimé, objectif ou résultat historique.
+La date de publication ne date pas automatiquement la mesure. Une valeur dans
+la citation ne prouve pas qu'elle désigne le même indicateur. Global est une
+zone documentée seulement si les preuves l'établissent, jamais un remplissage
+pour une géographie inconnue. N'invente ni période ni population ni méthode.
+Si un contexte indispensable manque, omets le chiffre et conserve le constat
+qualitatif lorsqu'il reste étayé. Les dimensions sans objet ne doivent pas être
+inventées : le montant annoncé d'une transaction n'exige pas une population
+d'étude, mais conserve son acteur, sa devise, son échelle et son statut.
+Le lecteur doit disposer du contexte à côté du chiffre, sans consulter la
+bibliographie. Ne présente pas une étude isolée ou un exemple comme une moyenne
+universelle. Ne transforme pas un résultat historique en performance du mois.
 
 Les indicateurs servent l'argument, jamais la décoration. value garde le
 coefficient numérique de la preuve, sans conversion d'échelle ; display_value
