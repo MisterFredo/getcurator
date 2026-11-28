@@ -135,7 +135,12 @@ def _monthly_action(action):
 @router.get("/monthly-users/recipients")
 def monthly_user_recipients():
     from core.digest.subject_production_service import list_subject_recipients
-    return {"recipients": list_subject_recipients("user")}
+    recipients = {}
+    for audience, profile_type in (("user", "USER"), ("expert", "EXPERT")):
+        for recipient in list_subject_recipients(audience):
+            recipients[recipient["id"]] = {**recipient, "profile_type": profile_type}
+    return {"recipients": sorted(recipients.values(),
+        key=lambda recipient: (recipient["name"].casefold(), str(recipient["id"])))}
 
 
 @router.get("/monthly-users/coverage")
