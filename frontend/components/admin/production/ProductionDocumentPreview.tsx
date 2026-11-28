@@ -86,7 +86,7 @@ export type RenderableDocument = Omit<ProductionDocument, "sources"> & {
     report_id?: string; report_version?: number;
   })[];
 };
-export function buildDocumentHtml(document: RenderableDocument, filename?: string | null, language: "fr" | "en" = "fr", touchPresentation = false, sourceMetadata: ProductionSourceMetadata = {}): string {
+export function buildDocumentHtml(document: RenderableDocument, filename?: string | null, language: "fr" | "en" = "fr", touchPresentation = false, sourceMetadata: ProductionSourceMetadata = {}, consolidateSources = false): string {
   const known = new Map(document.sources.map(source => [source.id, source]));
   const used = new Set(document.pages.flatMap(page => page.source_ids));
   const groups = new Map<string, { ids: string[]; label: string; version: number | undefined; contentId: string | null }>();
@@ -97,7 +97,8 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
     else groups.set(key, { ids: [source.id], label: source.label, version: source.report_version, contentId: source.content_id });
   }
   const bibliographyEntries = Array.from(groups.values());
-  // Bibliography is an appendix, never stacked below the full method page.
+  // Monthly reports replace the generated source-register page with the real
+  // bibliography. Other consumers retain their existing method-page rendering.
   // Bounded groups keep long titles and many citations readable at print size.
   const chunks: typeof bibliographyEntries[] = [];
   let chunk: typeof bibliographyEntries = [];
@@ -111,7 +112,8 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
   }
   if (chunk.length) chunks.push(chunk);
   const composed: { page: DocumentPage; entries: typeof bibliographyEntries }[] =
-    document.pages.map(page => ({ page, entries: [] }));
+    document.pages.filter(page => !consolidateSources || !chunks.length || page.layout !== "SOURCES")
+      .map(page => ({ page, entries: [] }));
   chunks.forEach((entries, index) => composed.push({
     page: {
       page_id: `bibliography-${index + 1}`, layout: "SOURCES",
@@ -151,9 +153,9 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
   }).join("")}</body></html>`;
 }
 
-export default function ProductionDocumentPreview({ document, exportContext, sourceMetadata = {}, lockExportContext = false }: {
+export default function ProductionDocumentPreview({ document, exportContext, sourceMetadata = {}, lockExportContext = false, consolidateSources = false }: {
   document: ProductionDocument; exportContext?: PdfExportContext;
-  sourceMetadata?: ProductionSourceMetadata; lockExportContext?: boolean;
+  sourceMetadata?: ProductionSourceMetadata; lockExportContext?: boolean; consolidateSources?: boolean;
 }) {
   const [naming, setNaming] = useState<PdfExportContext>(() => exportContext || {
     subject: document.title, language: "fr", periodStart: "", periodEnd: "",
@@ -162,8 +164,12 @@ export default function ProductionDocumentPreview({ document, exportContext, sou
   const frame = useRef<HTMLIFrameElement>(null);
   const [overflow, setOverflow] = useState<number[]>([]);
   const [checkedHtml, setCheckedHtml] = useState("");
-  const [printedPages, setPrintedPages] = useState(document.pages.length);
-  const html = useMemo(() => buildDocumentHtml(document, filename, naming.language, false, sourceMetadata), [document, filename, naming.language, sourceMetadata]);
+  const usedSources = new Set(document.pages.flatMap(page => page.source_ids));
+  const hasBibliography = document.sources.some(source => usedSources.has(source.id));
+  const editorialPageCount = document.pages.filter(page =>
+    !consolidateSources || !hasBibliography || page.layout !== "SOURCES").length;
+  const [printedPages, setPrintedPages] = useState(editorialPageCount);
+  const html = useMemo(() => buildDocumentHtml(document, filename, naming.language, false, sourceMetadata, consolidateSources), [document, filename, naming.language, sourceMetadata, consolidateSources]);
   const printable = checkedHtml === html && Boolean(filename);
 
   function checkLayout() {
@@ -204,7 +210,7 @@ export default function ProductionDocumentPreview({ document, exportContext, sou
 
   return <section className="rounded-xl border bg-white p-6 space-y-4">
     <h2 className="text-lg font-semibold">Rapport GetCurator — compositions génériques</h2>
-    <p className="text-sm text-gray-600">{document.pages.length} pages éditoriales{checkedHtml === html && printedPages > document.pages.length ? ` + ${printedPages - document.pages.length} page(s) de bibliographie` : ""} · A4 paysage · modèle {document.template}. Les contrôles de structure et de provenance ne remplacent pas la relecture des interprétations.</p>
+    <p className="text-sm text-gray-600">{editorialPageCount} pages éditoriales{checkedHtml === html && printedPages > editorialPageCount ? ` + ${printedPages - editorialPageCount} page(s) de bibliographie` : ""} · A4 paysage · modèle {document.template}. Les contrôles de structure et de provenance ne remplacent pas la relecture des interprétations.</p>
     {overflow.length > 0 && <p role="alert" className="rounded bg-amber-50 p-3 text-amber-900">Débordement sur les pages {overflow.join(", ")}. Export autorisé : vérifiez le résultat dans l’aperçu d’impression.</p>}
     <fieldset disabled={lockExportContext} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
       <legend className="px-1 text-sm font-medium">Nom du fichier PDF</legend>
