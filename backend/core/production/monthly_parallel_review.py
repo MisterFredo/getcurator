@@ -274,6 +274,10 @@ factuelle majeure démontrée ; les autres défauts éditoriaux sont WARNING.
 Pour une contradiction numérique entre pages, utilise NUMBER et préserve les
 périmètres ; des populations ou périodes différentes peuvent expliquer un écart.
 Localise chaque remarque au champ précis où la correction peut être apportée.
+Si plusieurs titres ou conclusions sont concernés, signale chacun séparément.
+Une réserve sur la couverture ne dispense pas de vérifier les transitions
+temporelles. Distingue évolution étayée par les sources et comparaison mensuelle
+non démontrée par une référence partielle.
 Ne signale pas de préférences de style ni de fait extérieur au document.
 """
             payload = check["payload"]
