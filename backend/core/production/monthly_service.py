@@ -93,8 +93,6 @@ def _profile(user_id):
     account = get_user_by_id(user_id)
     if not account or account.get("IS_ACTIVE") is False:
         raise ValueError("Utilisateur actif introuvable.")
-    if str(account.get("PROFILE_TYPE") or "").upper() == "EXPERT":
-        raise ValueError("Cet espace est réservé aux Monthly Users ; les experts conservent Touch.")
     profile = get_user_profile(user_id=user_id) or {}
     if profile.get("profile_structured_status") != "READY" or not profile.get("structured_profile"):
         raise ValueError("Le profil structuré de l’utilisateur doit être READY.")
@@ -200,7 +198,9 @@ def prepare(payload):
             comparison = "DIGESTS"
 
     name = str(account.get("DISPLAY_NAME") or account.get("NAME") or user_id)
+    audience_type = "EXPERT" if str(account.get("PROFILE_TYPE") or "").upper() == "EXPERT" else "USER"
     metadata = {
+        "audience_type": audience_type,
         "kind": "MONTHLY_USER", "user_id": user_id, "name": name, "month": payload.month,
         "timezone": "Europe/Paris",
         "period_start": start.isoformat(), "period_end": end.isoformat(),
@@ -217,9 +217,14 @@ def prepare(payload):
     request = ProductionPrepareRequest(
         title=f"Monthly - {name} - {payload.month}",
         digest_ids=current["digest_ids"], analysis_start=start, analysis_end=end,
-        objective=("Synthétiser les sujets pertinents des Digests du mois pour le destinataire, "
+        objective=(("Synthétiser les développements documentés dans les Digests du mois sur le périmètre "
+                    "sectoriel de l’expert. Expliquer les mécanismes, les acteurs concernés et les implications "
+                    "pour ce secteur, sans inventer une entreprise destinataire ni ses pratiques internes. "
+                    "Comparer aux preuves et à la référence du mois précédent lorsqu’elles existent, "
+                    "sans inventer d’évolution ou d’absence significative.") if audience_type == "EXPERT" else
+                   ("Synthétiser les sujets pertinents des Digests du mois pour le destinataire, "
                    "en expliquant leurs évolutions et leur importance métier. Comparer à la référence "
-                   "du mois précédent lorsqu’elle existe, sans inventer d’évolution ou d’absence significative."),
+                   "du mois précédent lorsqu’elle existe, sans inventer d’évolution ou d’absence significative.")),
         target_audience=name, output_language=language, target_page_count=None,
         monthly_user=metadata,
     )
@@ -259,6 +264,16 @@ def _advance(production_id, response_id=None):
     production = get_production(production_id)
     if not production or not production["corpus"]["request"].get("monthly_user"):
         raise LookupError("Monthly User introuvable.")
+    monthly_instructions = MONTHLY_INSTRUCTIONS
+    if production["corpus"]["request"]["monthly_user"].get("audience_type") == "EXPERT":
+        monthly_instructions += """
+CADRAGE EXPERT SECTORIEL
+Le destinataire est un profil expert, pas une personne dans une entreprise.
+Le profil définit le périmètre et les priorités sectorielles. Analyse les
+développements, mécanismes et implications pour les acteurs de ce périmètre.
+Ne suppose pas de responsabilités personnelles, campagnes, outils ou budgets.
+Les mêmes règles de preuves, chiffres, période et comparaison s’appliquent.
+"""
     rows = _history(production_id)
     active = next((r for r in rows if r["status"] in artifacts.ACTIVE), None)
     if active:
@@ -299,7 +314,7 @@ def _advance(production_id, response_id=None):
         if last_plan["status"] in {"validation_failed", "incomplete"} and len(plans) < MAX_PLAN_ATTEMPTS:
             feedback = (last_plan.get("result") or {}).get("error") or {"message": "Le plan précédent était incomplet."}
             workflow.start_plan(production_id, _id(production_id, f"plan:{len(plans)+1}"),
-                (MONTHLY_INSTRUCTIONS + simple.GENERATION_GUIDANCE) + "\nCORRECTION DU PLAN :\n" + json.dumps(feedback, ensure_ascii=False))
+                (monthly_instructions + simple.GENERATION_GUIDANCE) + "\nCORRECTION DU PLAN :\n" + json.dumps(feedback, ensure_ascii=False))
         return
     approved_id = _id(production_id, f"approved:{last_plan['artifact_id']}") if last_plan else framing_id
     approved = pipeline_state.get_artifact(production_id, approved_id)
@@ -308,7 +323,7 @@ def _advance(production_id, response_id=None):
                               approval_origin="MONTHLY_AUTOMATIC")
         return
     if not documents:
-        workflow.start_managed_document(production_id, _id(production_id, "document:1"), approved_id, MONTHLY_INSTRUCTIONS + simple.GENERATION_GUIDANCE)
+        workflow.start_managed_document(production_id, _id(production_id, "document:1"), approved_id, monthly_instructions + simple.GENERATION_GUIDANCE)
         return
     last_document = _detail(production_id, documents[0])
     feedback = None
@@ -317,7 +332,7 @@ def _advance(production_id, response_id=None):
     budget = document_budget(rows, lambda row: _detail(production_id, row))
     if feedback and budget["can_correct"]:
         workflow.start_managed_document(production_id, _id(production_id, f"document:{len(documents)+1}"), approved_id,
-            MONTHLY_INSTRUCTIONS + simple.GENERATION_GUIDANCE
+            monthly_instructions + simple.GENERATION_GUIDANCE
             + "\nCorrige uniquement cet échec technique de génération :\n"
             + json.dumps(feedback, ensure_ascii=False))
 
