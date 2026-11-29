@@ -16,6 +16,8 @@ import {
    TYPES
 ========================================================= */
 
+type ProfileType = "USER" | "EXPERT";
+
 type User = {
 
   ID_USER: string;
@@ -97,6 +99,16 @@ function formatAccessDate(
    PAGE
 ========================================================= */
 
+const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+
+function companyLabel(user: User) {
+  return user.PROFILE_TYPE === "EXPERT" ? "GetCurator" : user.COMPANY?.trim() ?? "";
+}
+
+function userLabel(user: User) {
+  return user.DISPLAY_NAME || user.NAME || user.EMAIL;
+}
+
 export default function UsersPage() {
 
   const [
@@ -109,14 +121,9 @@ export default function UsersPage() {
     setLoading,
   ] = useState(true);
 
-  const [
-    profileType,
-    setProfileType,
-  ] = useState<
-    "USER" | "EXPERT"
-  >(
-    "USER",
-  );
+  const [profileType, setProfileType] = useState<ProfileType | "ALL">("ALL");
+  const [status, setStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [loadError, setLoadError] = useState(false);
 
   const [
     deletingId,
@@ -131,45 +138,39 @@ export default function UsersPage() {
   ===================================================== */
 
   useEffect(() => {
+    let cancelled = false;
 
     async function load() {
-
       try {
-
-        setLoading(true);
-
-        const res =
-          await api.get(
-            `/user/list?profile_type=${profileType}`,
-          );
-
-        setUsers(
-          res?.users ?? [],
+        const types: ProfileType[] = ["USER", "EXPERT"];
+        const groups = await Promise.all(
+          types.map(async (type) => {
+            const response = await api.get(`/user/list?profile_type=${type}`);
+            const items: User[] = response?.users ?? [];
+            return items.map((user) => ({
+              ...user,
+              PROFILE_TYPE: user.PROFILE_TYPE ?? type,
+            }));
+          }),
         );
 
+        if (!cancelled) {
+          const byId = new Map(groups.flat().map((user) => [user.ID_USER, user]));
+          setUsers(Array.from(byId.values()));
+        }
       } catch (error) {
-
-        console.error(
-          "❌ error loading users",
-          error,
-        );
-
-        setUsers([]);
-
+        console.error("Error loading users", error);
+        if (!cancelled) setLoadError(true);
       } finally {
-
-        setLoading(false);
-
+        if (!cancelled) setLoading(false);
       }
-
     }
 
-    load();
-
-  }, [
-    profileType,
-  ]);
-
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /* =====================================================
      DELETE USER
@@ -179,15 +180,7 @@ export default function UsersPage() {
     user: User,
   ) {
 
-    const label = (
-
-      user.DISPLAY_NAME
-
-      || user.NAME
-
-      || user.EMAIL
-
-    );
+    const label = userLabel(user);
 
     const confirmed =
       window.confirm(
@@ -241,6 +234,22 @@ export default function UsersPage() {
   }
 
 
+  const visibleUsers = users
+    .filter((user) =>
+      (profileType === "ALL" || user.PROFILE_TYPE === profileType) &&
+      (status === "ALL" || Boolean(user.IS_ACTIVE) === (status === "ACTIVE")),
+    )
+    .sort((left, right) => {
+      const leftCompany = companyLabel(left);
+      const rightCompany = companyLabel(right);
+      return (
+        Number(!leftCompany) - Number(!rightCompany) ||
+        collator.compare(leftCompany, rightCompany) ||
+        collator.compare(userLabel(left), userLabel(right)) ||
+        collator.compare(left.EMAIL, right.EMAIL)
+      );
+    });
+
   /* =====================================================
      RENDER
   ===================================================== */
@@ -263,55 +272,49 @@ export default function UsersPage() {
 
           </h1>
 
-          <div className="flex gap-2">
-
-            <button
-              type="button"
-              onClick={() =>
-                setProfileType(
-                  "USER",
-                )
-              }
-              className={
-                profileType === "USER"
-                  ? "rounded-lg bg-ratecard-blue px-3 py-2 text-sm text-white"
-                  : "rounded-lg border px-3 py-2 text-sm"
-              }
-            >
-              Users
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setProfileType(
-                  "EXPERT",
-                )
-              }
-              className={
-                profileType === "EXPERT"
-                  ? "rounded-lg bg-ratecard-blue px-3 py-2 text-sm text-white"
-                  : "rounded-lg border px-3 py-2 text-sm"
-              }
-            >
-              Experts
-            </button>
-
+          <div className="flex flex-wrap gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              Profile type
+              <select
+                className="rounded-lg border px-3 py-2"
+                value={profileType}
+                onChange={(event) => setProfileType(event.target.value as typeof profileType)}
+              >
+                <option value="ALL">All profiles</option>
+                <option value="USER">Users</option>
+                <option value="EXPERT">Experts</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              Status
+              <select
+                className="rounded-lg border px-3 py-2"
+                value={status}
+                onChange={(event) => setStatus(event.target.value as typeof status)}
+              >
+                <option value="ALL">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
+            </label>
           </div>
-
         </div>
 
-        <Link
-          href={`/admin/users/create?profile_type=${profileType}`}
-          className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm text-white"
-        >
-          {profileType === "USER"
-            ? "+ Create user"
-            : "+ Create expert"}
-        </Link>
-
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/admin/users/create?profile_type=USER"
+            className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm text-white"
+          >
+            + Create user
+          </Link>
+          <Link
+            href="/admin/users/create?profile_type=EXPERT"
+            className="rounded-lg border px-4 py-2 text-sm"
+          >
+            + Create expert
+          </Link>
+        </div>
       </div>
-
 
       {/* ================================================= */}
       {/* TABLE */}
@@ -326,11 +329,15 @@ export default function UsersPage() {
 
           </div>
 
-        ) : users.length === 0 ? (
+        ) : loadError ? (
+          <div role="alert" className="p-6 text-sm text-red-600">
+            Unable to load users and experts.
+          </div>
+        ) : visibleUsers.length === 0 ? (
 
           <div className="p-6 text-sm text-gray-500">
 
-            No users found
+            No matching profiles
 
           </div>
 
@@ -350,8 +357,12 @@ export default function UsersPage() {
                   Name
                 </th>
 
-                <th className="p-3 text-left">
+                <th aria-sort="ascending" className="p-3 text-left">
                   Company
+                </th>
+
+                <th className="p-3 text-left">
+                  Profile type
                 </th>
 
                 <th className="p-3 text-left">
@@ -396,7 +407,7 @@ export default function UsersPage() {
 
             <tbody>
 
-              {users.map(
+              {visibleUsers.map(
                 (user) => (
 
                   <tr
@@ -432,7 +443,12 @@ export default function UsersPage() {
 
                     <td className="p-3">
 
-                      {user.COMPANY || "-"}
+                      {companyLabel(user) || "-"}
+
+                    </td>
+
+                    <td className="p-3">
+                      {user.PROFILE_TYPE === "EXPERT" ? "Expert" : "User"}
 
                     </td>
 
