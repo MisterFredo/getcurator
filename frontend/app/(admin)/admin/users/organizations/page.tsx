@@ -5,15 +5,19 @@ import Link from "next/link";
 import { api } from "@/lib/api";
 import type { OrganizationOption } from "@/components/admin/users/ProfileIdentityCard";
 
+type Organization = OrganizationOption & { USER_COUNT: number };
+
 const collator = new Intl.Collator("fr", { sensitivity: "base" });
 
 export default function OrganizationsPage() {
-  const [organizations, setOrganizations] = useState<OrganizationOption[]>([]);
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -45,7 +49,7 @@ export default function OrganizationsPage() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedName = name.trim();
-    if (!trimmedName || saving) return;
+    if (!trimmedName || saving || deletingId) return;
 
     setSaving(true);
     setSaveError("");
@@ -59,14 +63,33 @@ export default function OrganizationsPage() {
 
       setOrganizations((previous) =>
         editingId
-          ? previous.map((organization) => organization.ID_ORGANIZATION === editingId ? saved : organization)
-          : [...previous, saved],
+          ? previous.map((organization) => organization.ID_ORGANIZATION === editingId ? { ...organization, ...saved } : organization)
+          : [...previous, { ...saved, USER_COUNT: 0 }],
       );
       resetForm();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Unable to save organization.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function remove(organization: Organization) {
+    if (saving || deletingId) return;
+    if (!window.confirm(`Delete "${organization.NAME}"?`)) return;
+
+    setDeletingId(organization.ID_ORGANIZATION);
+    setDeleteError("");
+    try {
+      await api.delete(`/user/organizations/${encodeURIComponent(organization.ID_ORGANIZATION)}`);
+      setOrganizations((previous) =>
+        previous.filter((item) => item.ID_ORGANIZATION !== organization.ID_ORGANIZATION),
+      );
+      if (editingId === organization.ID_ORGANIZATION) resetForm();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Unable to delete organization.");
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -102,7 +125,7 @@ export default function OrganizationsPage() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
-                disabled={saving || !name.trim()}
+                disabled={saving || Boolean(deletingId) || !name.trim()}
                 className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm text-white disabled:opacity-50"
               >
                 {saving ? "Saving…" : editingId ? "Save name" : "Create organization"}
@@ -116,15 +139,22 @@ export default function OrganizationsPage() {
             {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
           </form>
 
+          {deleteError && <p role="alert" className="text-sm text-red-600">{deleteError}</p>}
           <div className="rounded-xl border bg-white">
             {sorted.length ? (
               <ul className="divide-y">
                 {sorted.map((organization) => (
                   <li key={organization.ID_ORGANIZATION} className="flex items-center justify-between gap-4 px-4 py-3">
-                    <span className="break-words font-medium">{organization.NAME}</span>
+                    <div>
+                      <span className="break-words font-medium">{organization.NAME}</span>
+                      <p className="text-xs text-gray-500">
+                        {organization.USER_COUNT} linked account{organization.USER_COUNT === 1 ? "" : "s"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-4">
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || Boolean(deletingId)}
                       aria-label={`Rename ${organization.NAME}`}
                       onClick={() => {
                         setEditingId(organization.ID_ORGANIZATION);
@@ -135,6 +165,18 @@ export default function OrganizationsPage() {
                     >
                       Rename
                     </button>
+                    {organization.ID_ORGANIZATION !== "getcurator" && (
+                      <button
+                        type="button"
+                        onClick={() => void remove(organization)}
+                        disabled={saving || Boolean(deletingId) || organization.USER_COUNT !== 0}
+                        aria-label={`Delete ${organization.NAME}`}
+                        className="text-sm text-red-600 hover:underline disabled:opacity-50"
+                      >
+                        {deletingId === organization.ID_ORGANIZATION ? "Deleting…" : "Delete"}
+                      </button>
+                    )}
+                    </div>
                   </li>
                 ))}
               </ul>
