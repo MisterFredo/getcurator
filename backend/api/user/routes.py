@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException, Request
-from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, StringConstraints
+from typing import Annotated, Optional
 
 from api.user.models import (
     CreateUserPayload,
@@ -27,6 +28,12 @@ from core.user.user_service import (
     get_user_universes,
     get_user_context,
     list_digest_users,
+)
+
+from core.user.user_organization_service import (
+    create_organization,
+    list_organizations,
+    rename_organization,
 )
 
 from core.user.user_preferences_service import (
@@ -1495,6 +1502,46 @@ def propose_admin_editorial_profile(
         return {"status": "proposed", "profile_editorial_text": proposal}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Erreur proposition éditoriale : {exc}")
+
+
+# =========================================================
+# ADMIN / USER ORGANIZATIONS
+# =========================================================
+
+class OrganizationNamePayload(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+def _require_organization_admin(request: Request):
+    user_id = get_user_id_from_request(request)
+    user = get_user_by_id(user_id) if user_id else None
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    if user.get("ROLE") != "admin" or user.get("IS_ACTIVE") is False:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+
+@router.get("/organizations", dependencies=[Depends(_require_organization_admin)])
+def list_organizations_route():
+    return {"organizations": list_organizations()}
+
+
+@router.post("/organizations", dependencies=[Depends(_require_organization_admin)], status_code=201)
+def create_organization_route(payload: OrganizationNamePayload):
+    organization_id = create_organization(payload.name)
+    return {"organization_id": organization_id, "name": payload.name}
+
+
+@router.patch("/organizations/{organization_id}", dependencies=[Depends(_require_organization_admin)])
+def rename_organization_route(organization_id: str, payload: OrganizationNamePayload):
+    try:
+        rename_organization(organization_id, payload.name)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    return {"organization_id": organization_id, "name": payload.name}
 
 
 # =========================================================
