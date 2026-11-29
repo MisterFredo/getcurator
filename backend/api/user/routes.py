@@ -32,6 +32,7 @@ from core.user.user_service import (
 
 from core.user.user_organization_service import (
     create_organization,
+    delete_organization,
     list_organizations,
     rename_organization,
 )
@@ -1542,6 +1543,19 @@ def rename_organization_route(organization_id: str, payload: OrganizationNamePay
         raise HTTPException(status_code=404, detail=str(error)) from error
 
     return {"organization_id": organization_id, "name": payload.name}
+
+
+@router.delete(
+    "/organizations/{organization_id}",
+    dependencies=[Depends(_require_organization_admin)],
+)
+def delete_organization_route(organization_id: str):
+    try:
+        delete_organization(organization_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    return {"status": "ok", "organization_id": organization_id}
 
 
 # =========================================================
