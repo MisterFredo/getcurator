@@ -60,7 +60,7 @@ class CreateUserPayload(
     name: Optional[str] = None
 
     company: Optional[str] = None
-
+    organization_id: Optional[str] = None
     language: Optional[str] = "fr"
 
     universes: Optional[List[str]] = None
@@ -163,7 +163,7 @@ class UpdateUserPayload(
     name: Optional[str] = None
 
     company: Optional[str] = None
-
+    organization_id: Optional[str] = None
     language: Optional[str] = "fr"
 
     universes: Optional[List[str]] = None
