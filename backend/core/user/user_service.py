@@ -30,7 +30,29 @@ TABLE_USER_ACCESS_EVENT = (
     "RATECARD_USER_ACCESS_EVENT"
 )
 
+TABLE_USER_ORGANIZATION = f"{BQ_PROJECT}.{BQ_DATASET}.RATECARD_USER_ORGANIZATION"
+GETCURATOR_ORGANIZATION_ID = "getcurator"
 SUPPORTED_LANGS = ["fr", "en"]
+
+
+def _validate_organization_id(organization_id: str) -> str:
+    organization_id = organization_id.strip()
+    if not organization_id:
+        raise ValueError("Organization ID cannot be empty")
+
+    rows = query_bq(
+        f"""
+        SELECT ID_ORGANIZATION
+        FROM `{TABLE_USER_ORGANIZATION}`
+        WHERE ID_ORGANIZATION = @organization_id
+        LIMIT 1
+        """,
+        {"organization_id": organization_id},
+    )
+    if not rows:
+        raise ValueError("Organization not found")
+
+    return organization_id
 
 
 # =========================================================
@@ -226,6 +248,13 @@ def create_user(payload):
 
     profile_type = payload.profile_type or "USER"
 
+    organization_id = payload.organization_id
+    if organization_id is None and profile_type == "EXPERT":
+        organization_id = GETCURATOR_ORGANIZATION_ID
+
+    if organization_id is not None:
+        organization_id = _validate_organization_id(organization_id)
+
     display_name = (
         payload.display_name
         or payload.name
@@ -254,6 +283,7 @@ def create_user(payload):
             PASSWORD,
             NAME,
             COMPANY,
+            ID_ORGANIZATION,
             LANGUAGE,
             ROLE,
             PROFILE_TYPE,
@@ -268,6 +298,7 @@ def create_user(payload):
             @password,
             @name,
             @company,
+            NULLIF(@organization_id, ''),
             @language,
             @role,
             @profile_type,
@@ -283,6 +314,7 @@ def create_user(payload):
             "password": payload.password,
             "name": payload.name,
             "company": payload.company,
+            "organization_id": organization_id or "",
             "language": language,
             "role": payload.role or "user",
             "profile_type": profile_type,
@@ -318,6 +350,11 @@ def update_user(payload):
             "User not found"
         )
 
+    update_organization = "organization_id" in payload.model_fields_set
+    organization_id = payload.organization_id
+    if update_organization and organization_id is not None:
+        organization_id = _validate_organization_id(organization_id)
+
     query_bq(
         f"""
         UPDATE `{TABLE_USER}`
@@ -330,13 +367,19 @@ def update_user(payload):
             ),
 
             PASSWORD = COALESCE(
-                @password,
+                NULLIF(@password, ''),
                 PASSWORD
             ),
 
             NAME = @name,
 
             COMPANY = @company,
+
+            ID_ORGANIZATION = IF(
+                @update_organization,
+                NULLIF(@organization_id, ''),
+                ID_ORGANIZATION
+            ),
 
             LANGUAGE = @language,
 
@@ -376,6 +419,8 @@ def update_user(payload):
 
             "name": payload.name,
             "company": payload.company,
+            "update_organization": update_organization,
+            "organization_id": organization_id or "",
             "language": payload.language or "fr",
 
             "role": payload.role,
@@ -617,6 +662,8 @@ def list_users(
         u.NAME,
         u.DISPLAY_NAME,
         u.COMPANY,
+        u.ID_ORGANIZATION,
+        org.NAME AS ORGANIZATION_NAME,
         u.LANGUAGE,
         u.ROLE,
         u.PROFILE_TYPE,
@@ -694,6 +741,10 @@ def list_users(
 
       ON u.ID_USER = access.ID_USER
 
+    LEFT JOIN `{TABLE_USER_ORGANIZATION}` org
+
+      ON org.ID_ORGANIZATION = u.ID_ORGANIZATION
+
     {where_clause}
 
     GROUP BY
@@ -703,6 +754,8 @@ def list_users(
         u.NAME,
         u.DISPLAY_NAME,
         u.COMPANY,
+        u.ID_ORGANIZATION,
+        org.NAME,
         u.LANGUAGE,
         u.ROLE,
         u.PROFILE_TYPE,
