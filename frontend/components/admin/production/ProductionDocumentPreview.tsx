@@ -77,6 +77,13 @@ p,li{font-size:13px;line-height:1.55}p{margin:0 0 3mm}ul{padding-left:5mm;margin
 .sources-page .bibliography{columns:3;column-gap:6mm}.sources-page .bibliography li{margin-bottom:2mm}.sources-page p,.sources-page li{font-size:11px;line-height:1.4}.sources-page h1{margin-bottom:4mm}
 .compact{padding:9mm 15mm}.compact .header{padding-bottom:3mm}.compact .eyebrow{margin-top:4mm}.compact h1{font-size:28px;margin:3mm 0 4mm}.compact p{margin-bottom:2mm}.compact .footer{margin-top:3mm;padding-top:2mm}.compact .chart svg{max-height:110px}.compact .metrics{margin-bottom:2mm}.compact .notes{margin-bottom:1mm}.compact .takeaway{padding:2mm 3mm}
 .compact.summary-page .bullets{gap:3mm;margin-bottom:3mm}.compact.summary-page .bullets li{padding:2mm 3mm;margin-bottom:0}.compact.summary-page .metric{padding:2mm 3mm}.compact.summary-page .value{font-size:24px}.compact.summary-page .takeaway{margin-bottom:2mm}.compact.summary-page .notes{font-size:9px}.footer{break-inside:avoid;page-break-inside:avoid}
+.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page) p,.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page) li{font-size:14px;line-height:1.5}
+.monthly-report .sheet .notes{font-size:10px!important;line-height:1.4}.monthly-report .sheet .complement-label{font-size:10px!important}
+.monthly-report .cover h1{font-size:52px;max-width:235mm;margin-top:7mm;margin-bottom:6mm}
+.monthly-report .cover .eyebrow{margin-top:18mm}.monthly-report .cover .subtitle{font-size:20px;max-width:225mm;margin-bottom:9mm}
+.monthly-report .cover .cover-introduction{padding:7mm;max-width:225mm}.monthly-report .cover .cover-introduction p{font-size:14px;line-height:1.6}
+.monthly-report .cover .takeaway{font-size:15px;padding:4mm 6mm;max-width:225mm}
+.monthly-report .cover.compact h1{font-size:38px;margin:4mm 0}.monthly-report .cover.compact .eyebrow{margin-top:8mm}.monthly-report .cover.compact .subtitle{font-size:17px;margin-bottom:4mm}.monthly-report .cover.compact .cover-introduction{padding:4mm 5mm}.monthly-report .cover.compact .cover-introduction p{font-size:12px}.monthly-report .cover.compact .takeaway{font-size:13px;padding:3mm 4mm}
 .complement-label{font-size:10px!important;color:var(--muted);margin-bottom:2mm}.has-mixed .chart{margin-bottom:2mm}.has-mixed .chart svg{max-height:135px}.has-mixed .metrics{margin-bottom:3mm}.has-mixed .metric{padding:2mm 3mm}.has-mixed .value{font-size:24px}.has-mixed .context{margin-top:1mm}
 @page{size:A4 landscape;margin:0}@media print{html,body{background:white}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}p{orphans:3;widows:3}h1,h3{break-after:avoid}}
 `;
@@ -88,6 +95,11 @@ export type RenderableDocument = Omit<ProductionDocument, "sources"> & {
   })[];
 };
 export function buildDocumentHtml(document: RenderableDocument, filename?: string | null, language: "fr" | "en" = "fr", touchPresentation = false, sourceMetadata: ProductionSourceMetadata = {}, consolidateSources = false): string {
+  const monthlyReport = consolidateSources && !touchPresentation;
+  const expertReport = monthlyReport && document.pages.some(page => /\bexpert\b/i.test(page.eyebrow));
+  const monthlyLabel = language === "en"
+    ? `Monthly Report${expertReport ? " · Expert" : ""}`
+    : `Rapport mensuel${expertReport ? " · Expert" : ""}`;
   const known = new Map(document.sources.map(source => [source.id, source]));
   const used = new Set(document.pages.flatMap(page => page.source_ids));
   const groups = new Map<string, { ids: string[]; label: string; version: number | undefined; contentId: string | null }>();
@@ -123,7 +135,7 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
       cautions: [], source_ids: [],
     }, entries,
   }));
-  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(filename ? filename.replace(/\.pdf$/i, "") : document.title)}</title><style>${STYLES}</style></head><body>${composed.map(({ page, entries }, index: number) => {
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(filename ? filename.replace(/\.pdf$/i, "") : document.title)}</title><style>${STYLES}</style></head><body class="${monthlyReport ? "monthly-report" : ""}">${composed.map(({ page, entries }, index: number) => {
     const cover = page.layout === "COVER";
     const sources = page.layout === "SOURCES";
     // Separate a recognizable period suffix visually without changing
@@ -150,7 +162,7 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
       return `<li><span class="source-label">${source.ids.map(id => `[${escape(id)}]`).join(" ")} ${analysis ? `<a href="${escape(analysis)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}</span><br><span class="source-report">${[origin, publication].filter(Boolean).join(" · ") || (language === "en" ? "Referenced source" : "Source référencée")}</span></li>`;
     }).join("")}</ul>` : "";
     const citations = page.source_ids.filter(id => known.has(id)).map(id => `[${escape(id)}]`).join(" ");
-    return `<section class="sheet ${cover ? "cover" : ""} ${sources ? "sources-page" : ""} ${page.layout === "SUMMARY" ? "summary-page" : ""} ${visual ? "has-visual" : ""} ${page.chart && page.metrics.length ? "has-mixed" : ""}" data-page="${index + 1}"><div class="header"><div class="brand"><span>✦</span>GetCurator</div><div class="tagline">Bringing clarity to complexity</div></div><div class="eyebrow">${escape(page.eyebrow || (touchPresentation ? "Touch" : cover ? (language === "en" ? "Autonomous report" : "Rapport autonome") : (language === "en" ? "Analysis & implications" : "Analyse & perspectives")))}</div><h1>${cover ? coverTitle : escape(page.title)}</h1>${cover ? `<p class="subtitle">${escape(document.subtitle)}</p>` : ""}${visual}${cover && paragraphs ? `<div class="cover-introduction">${paragraphs}</div>` : paragraphs}${bullets}${page.takeaway ? `<p class="takeaway" style="color:#142333;background-color:#eaf5f2">${escape(page.takeaway)}</p>` : ""}${bibliography}${citations && !sources ? `<p class="notes">Sources : ${citations}</p>` : ""}${page.cautions.map(caution => `<p class="notes">${escape(caution)}</p>`).join("")}<div class="footer"><span>GETCURATOR · ${touchPresentation ? (language === "fr" ? "TOUCH · PRÉSENTATION" : "TOUCH · PRESENTATION") : (language === "en" ? "AUTONOMOUS REPORT" : "RAPPORT AUTONOME")}</span><span>${String(index + 1).padStart(2, "0")}</span></div></section>`;
+    return `<section class="sheet ${cover ? "cover" : ""} ${sources ? "sources-page" : ""} ${page.layout === "SUMMARY" ? "summary-page" : ""} ${visual ? "has-visual" : ""} ${page.chart && page.metrics.length ? "has-mixed" : ""}" data-page="${index + 1}"><div class="header"><div class="brand"><span>✦</span>GetCurator</div><div class="tagline">Bringing clarity to complexity</div></div><div class="eyebrow">${escape(monthlyReport && cover ? monthlyLabel + (/provisional|provisoire/i.test(page.eyebrow) ? (language === "en" ? " · Provisional" : " · Provisoire") : "") : page.eyebrow || (touchPresentation ? "Touch" : cover ? (language === "en" ? "Autonomous report" : "Rapport autonome") : (language === "en" ? "Analysis & implications" : "Analyse & perspectives")))}</div><h1>${cover ? coverTitle : escape(page.title)}</h1>${cover ? `<p class="subtitle">${escape(document.subtitle)}</p>` : ""}${visual}${cover && paragraphs ? `<div class="cover-introduction">${paragraphs}</div>` : paragraphs}${bullets}${page.takeaway ? `<p class="takeaway" style="color:#142333;background-color:#eaf5f2">${escape(page.takeaway)}</p>` : ""}${bibliography}${citations && !sources ? `<p class="notes">Sources : ${citations}</p>` : ""}${page.cautions.map(caution => `<p class="notes">${escape(caution)}</p>`).join("")}<div class="footer"><span>GETCURATOR · ${touchPresentation ? (language === "fr" ? "TOUCH · PRÉSENTATION" : "TOUCH · PRESENTATION") : monthlyReport ? escape(monthlyLabel.toUpperCase()) : (language === "en" ? "AUTONOMOUS REPORT" : "RAPPORT AUTONOME")}</span><span>${String(index + 1).padStart(2, "0")}</span></div></section>`;
   }).join("")}</body></html>`;
 }
 
