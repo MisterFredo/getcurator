@@ -28,6 +28,18 @@ Le lecteur doit disposer du contexte à côté du chiffre, sans consulter la
 bibliographie. Ne présente pas une étude isolée ou un exemple comme une moyenne
 universelle. Ne transforme pas un résultat historique en performance du mois.
 
+
+Un indicateur mis en avant doit être expliqué dans le développement de sa page :
+ce qu'il permet de comprendre et sa relation au sujet. Une règle opérationnelle
+chiffrée exige d'expliquer sa condition d'application. Sinon, retire l'indicateur
+plutôt que d'ajouter un commentaire décoratif. Dans un échantillon, précise le
+marché, la catégorie, la fenêtre et la population lorsque ces dimensions
+conditionnent le sens. « Nouveaux acheteurs » doit préciser nouveaux pour qui.
+Une note générale de prudence ne remplace pas une définition indispensable.
+N'ajoute aucune précision absente des preuves ; omets alors la valeur et garde
+le constat qualitatif étayé. Préserve aussi les bornes : plus de, au moins,
+environ, jusqu'à. Une date de publication ne remplace pas la période mesurée.
+
 MATIÈRE ET SÉLECTION
 Parcours l'ensemble des editorial_topics CURRENT avant de choisir la structure.
 Leurs titres, development, editorial_relevance, tier et score sont des repères
@@ -58,6 +70,21 @@ abstraite dans l'introduction, une page thématique et la conclusion.
 Une page doit avoir assez de matière pour justifier sa place. Regroupe un
 sujet trop court avec un développement proche, sans les présenter comme un
 mécanisme intégré. La pagination suit la matière, dans le contrat existant.
+
+
+LECTURE DE LA RÉFÉRENCE MENSUELLE
+Lorsqu'une référence exploitable existe, rends identifiable dans la synthèse ou
+un développement la distinction entre ce qui continue, ce qui s'ajoute et ce
+qui reste incertain. Ces repères organisent la lecture, sans imposer trois
+rubriques ni une nouvelle page. Compare les mécanismes et les faits, pas
+seulement les titres ou la présence d'un thème. Une nouvelle publication sur
+un sujet déjà traité n'établit pas un changement du marché. Pour chaque apport
+présenté comme nouveau, précise le fait du mois qui le distingue de la référence.
+Si seul un thème se poursuit, présente une continuité avec un nouvel exemple,
+pas une transformation supplémentaire. N'invente ni nouveauté ni incertitude
+pour remplir ce cadre. Une référence partielle limite la comparaison aux faits
+réellement documentés ; sans matière comparable, indique une seule fois cette
+limite et privilégie le mois courant.
 
 PERSONNALISATION ET RÉSERVES
 Le profil définit les priorités du lecteur, pas ses campagnes, budgets, outils
@@ -156,6 +183,33 @@ Le lecteur doit disposer du contexte à côté du chiffre, sans consulter la
 bibliographie. Ne présente pas une étude isolée ou un exemple comme une moyenne
 universelle. Ne transforme pas un résultat historique en performance du mois.
 
+
+LECTURE DE LA RÉFÉRENCE MENSUELLE
+Lorsqu'une référence exploitable existe, rends identifiable dans la synthèse ou
+un développement la distinction entre ce qui continue, ce qui s'ajoute et ce
+qui reste incertain. Ces repères organisent la lecture, sans imposer trois
+rubriques ni une nouvelle page. Compare les mécanismes et les faits, pas
+seulement les titres ou la présence d'un thème. Une nouvelle publication sur
+un sujet déjà traité n'établit pas un changement du marché. Pour chaque apport
+présenté comme nouveau, précise le fait du mois qui le distingue de la référence.
+Si seul un thème se poursuit, présente une continuité avec un nouvel exemple,
+pas une transformation supplémentaire. N'invente ni nouveauté ni incertitude
+pour remplir ce cadre. Une référence partielle limite la comparaison aux faits
+réellement documentés ; sans matière comparable, indique une seule fois cette
+limite et privilégie le mois courant.
+
+
+Un indicateur mis en avant doit être expliqué dans le développement de sa page :
+ce qu'il permet de comprendre et sa relation au sujet. Une règle opérationnelle
+chiffrée exige d'expliquer sa condition d'application. Sinon, retire l'indicateur
+plutôt que d'ajouter un commentaire décoratif. Dans un échantillon, précise le
+marché, la catégorie, la fenêtre et la population lorsque ces dimensions
+conditionnent le sens. « Nouveaux acheteurs » doit préciser nouveaux pour qui.
+Une note générale de prudence ne remplace pas une définition indispensable.
+N'ajoute aucune précision absente des preuves ; omets alors la valeur et garde
+le constat qualitatif étayé. Préserve aussi les bornes : plus de, au moins,
+environ, jusqu'à. Une date de publication ne remplace pas la période mesurée.
+
 Les indicateurs servent l'argument, jamais la décoration. value garde le
 coefficient numérique de la preuve, sans conversion d'échelle ; display_value
 porte l'unité et l'échelle. context précise base, période et périmètre lorsqu'ils
@@ -189,6 +243,19 @@ Le simple manque d'une information n'est pas un échec si le texte garde la
 réserve appropriée. Une différence de style ou de préférence personnelle n'est
 pas une erreur. Pas de quota de constats ou de nouveaux faits. Si la comparaison
 est impossible faute de matière, une limite explicite est acceptable.
+Examine pendant cette même relecture le contexte de tous les chiffres :
+population, marché, période, définition et comparateur lorsque indispensables,
+ainsi que les bornes « plus de », « au moins » ou « environ ». Un avertissement
+général ne répare pas une métrique ininterprétable. Si les preuves ne permettent
+pas de la contextualiser, demande son retrait plutôt qu'un contexte inventé.
+Ne bloque pas un montant de transaction pour absence de population d'étude ou
+une fenêtre réglementaire pour absence de méthode statistique sans objet.
+Vérifie qu'un indicateur mis en avant est expliqué dans le développement de
+sa page ; demande son retrait s'il ne sert pas le raisonnement.
+Lorsqu'une comparaison est étayable, vérifie que le lecteur peut distinguer
+continuité, apport du mois et incertitude, sans imposer de rubrique ou quota.
+Une reprise ne doit pas être présentée comme une nouveauté. Demande une
+correction dans le champ existant concerné, sans nouvelle page obligatoire.
 Les champs review_notes ne remplacent pas les réserves nécessaires au lecteur.
 Réponds dans le schéma JSON demandé. passed=true seulement si issues est vide.
 """.strip()
