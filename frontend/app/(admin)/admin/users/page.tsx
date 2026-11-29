@@ -28,7 +28,9 @@ type User = {
 
   DISPLAY_NAME?: string;
 
-  COMPANY?: string;
+  COMPANY?: string | null;
+  ID_ORGANIZATION?: string | null;
+  ORGANIZATION_NAME?: string | null;
 
   LANGUAGE?: string;
 
@@ -101,8 +103,8 @@ function formatAccessDate(
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
 
-function companyLabel(user: User) {
-  return user.PROFILE_TYPE === "EXPERT" ? "GetCurator" : user.COMPANY?.trim() ?? "";
+function organizationLabel(user: User) {
+  return user.ORGANIZATION_NAME ?? user.ID_ORGANIZATION ?? "";
 }
 
 function userLabel(user: User) {
@@ -123,6 +125,7 @@ export default function UsersPage() {
 
   const [profileType, setProfileType] = useState<ProfileType | "ALL">("ALL");
   const [status, setStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [organizationFilter, setOrganizationFilter] = useState("");
   const [loadError, setLoadError] = useState(false);
 
   const [
@@ -142,22 +145,8 @@ export default function UsersPage() {
 
     async function load() {
       try {
-        const types: ProfileType[] = ["USER", "EXPERT"];
-        const groups = await Promise.all(
-          types.map(async (type) => {
-            const response = await api.get(`/user/list?profile_type=${type}`);
-            const items: User[] = response?.users ?? [];
-            return items.map((user) => ({
-              ...user,
-              PROFILE_TYPE: user.PROFILE_TYPE ?? type,
-            }));
-          }),
-        );
-
-        if (!cancelled) {
-          const byId = new Map(groups.flat().map((user) => [user.ID_USER, user]));
-          setUsers(Array.from(byId.values()));
-        }
+        const response = await api.get("/user/list");
+        if (!cancelled) setUsers(response.users ?? []);
       } catch (error) {
         console.error("Error loading users", error);
         if (!cancelled) setLoadError(true);
@@ -234,17 +223,33 @@ export default function UsersPage() {
   }
 
 
+  const organizations = new Map<string, string>();
+  for (const user of users) {
+    if (user.ID_ORGANIZATION) {
+      organizations.set(user.ID_ORGANIZATION, organizationLabel(user));
+    }
+  }
+  const organizationOptions = Array.from(organizations.entries())
+    .sort((left, right) => collator.compare(left[1], right[1]));
+
   const visibleUsers = users
     .filter((user) =>
-      (profileType === "ALL" || user.PROFILE_TYPE === profileType) &&
+      (profileType === "ALL" || (user.PROFILE_TYPE ?? "USER") === profileType) &&
+      (organizationFilter === "" ||
+        (organizationFilter === "unassigned"
+          ? !user.ID_ORGANIZATION
+          : organizationFilter === `id:${user.ID_ORGANIZATION}`)) &&
       (status === "ALL" || Boolean(user.IS_ACTIVE) === (status === "ACTIVE")),
     )
     .sort((left, right) => {
-      const leftCompany = companyLabel(left);
-      const rightCompany = companyLabel(right);
+      const leftOrganization = organizationLabel(left);
+      const rightOrganization = organizationLabel(right);
       return (
-        Number(!leftCompany) - Number(!rightCompany) ||
-        collator.compare(leftCompany, rightCompany) ||
+        Number(!leftOrganization) - Number(!rightOrganization) ||
+        collator.compare(leftOrganization, rightOrganization) ||
+        (!leftOrganization && !rightOrganization
+          ? collator.compare(left.COMPANY?.trim() ?? "", right.COMPANY?.trim() ?? "")
+          : 0) ||
         collator.compare(userLabel(left), userLabel(right)) ||
         collator.compare(left.EMAIL, right.EMAIL)
       );
@@ -262,7 +267,7 @@ export default function UsersPage() {
       {/* HEADER */}
       {/* ================================================= */}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
 
         <div className="space-y-3">
 
@@ -297,10 +302,30 @@ export default function UsersPage() {
                 <option value="INACTIVE">Inactive</option>
               </select>
             </label>
+            <label className="flex items-center gap-2 text-sm">
+              Organization
+              <select
+                className="rounded-lg border px-3 py-2"
+                value={organizationFilter}
+                onChange={(event) => setOrganizationFilter(event.target.value)}
+              >
+                <option value="">All organizations</option>
+                <option value="unassigned">No organization</option>
+                {organizationOptions.map(([id, name]) => (
+                  <option key={id} value={`id:${id}`}>{name}</option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <Link
+            href="/admin/users/organizations"
+            className="rounded-lg border px-4 py-2 text-sm"
+          >
+            Organizations
+          </Link>
           <Link
             href="/admin/users/create?profile_type=USER"
             className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm text-white"
@@ -358,7 +383,7 @@ export default function UsersPage() {
                 </th>
 
                 <th aria-sort="ascending" className="p-3 text-left">
-                  Company
+                  Organization
                 </th>
 
                 <th className="p-3 text-left">
@@ -443,7 +468,10 @@ export default function UsersPage() {
 
                     <td className="p-3">
 
-                      {companyLabel(user) || "-"}
+                      {organizationLabel(user) || "—"}
+                      {!user.ID_ORGANIZATION && user.COMPANY?.trim() && (
+                        <div className="text-xs text-gray-500">{user.COMPANY}</div>
+                      )}
 
                     </td>
 
