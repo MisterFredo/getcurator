@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261128-number-formats-v12"
+NUMERIC_VALIDATOR_REVISION = "20261129-scaled-displays-v13"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -349,6 +349,32 @@ def numbers_in_quote(quote):
 
     return result
 
+def metric_display_matches(value, display):
+    """Accept an absolute value displayed with an explicit, exact scale.
+
+    Preserve the existing coefficient convention. Never rewrite the metric,
+    its display, its source or a qualifier; evidence checks remain separate.
+    """
+    expected = Decimal(str(value))
+    if expected in numbers_in_quote(display):
+        return True
+    scales = {"thousand": 1000, "thousands": 1000, "mille": 1000,
+              "million": 1000000, "millions": 1000000,
+              "billion": 1000000000, "billions": 1000000000,
+              "milliard": 1000000000, "milliards": 1000000000,
+              "bn": 1000000000, "mn": 1000000, "md": 1000000000,
+              "mds": 1000000000, "k": 1000, "m": 1000000, "b": 1000000000}
+    pattern = (r"(?<![\w.])(?P<number>[-+−]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?))"
+               r"[ \u00a0\u202f]*(?P<scale>thousands?|millions?|billions?|milliards?|mille|bn|mn|mds?|[kmb])(?![\w])")
+    matches = list(re.finditer(pattern, display, flags=re.IGNORECASE))
+    # A range or multiple amounts is not a single scalar display.
+    if len(matches) != 1 or len(numbers_in_quote(display)) != 1:
+        return False
+    match = matches[0]
+    coefficients = numbers_in_quote(match.group("number"))
+    return len(coefficients) == 1 and next(iter(coefficients)) * scales[match.group("scale").lower()] == expected
+
+
 def chart_value_in_quote(value, quote, unit):
     expected = Decimal(str(value))
     if expected in numbers_in_quote(quote):
@@ -538,7 +564,7 @@ def validate_against_corpus(document, corpus, normalizations=None):
     number_issues = []
     for page in document.pages:
         for metric in page.metrics:
-            if Decimal(str(metric.value)) not in numbers_in_quote(metric.display_value):
+            if not metric_display_matches(metric.value, metric.display_value):
                 number_issues.append({"code": "NUMBER", "location": f"{page.page_id} metrics",
                     "message": f"Page {page.page_id} : affichage {metric.display_value!r} incompatible avec la valeur {metric.value} ({metric.source_id})."})
 
