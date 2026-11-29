@@ -260,6 +260,40 @@ def advance(production_id, response_id=None):
         return _advance(production_id, response_id)
 
 
+def _recover_saved_generation(production_id, rows):
+    """Recover valid frozen output before spending another generation attempt."""
+    documents = [row for row in rows if row["stage"] == "DOCUMENT"]
+    if not documents or max(documents, key=lambda row: row["version_number"])["status"] == "completed":
+        return False
+    for row in sorted(documents, key=lambda item: item["version_number"], reverse=True):
+        saved = _detail(production_id, row)
+        if row["status"] == "validation_failed" and workflow.needs_saved_document_revalidation(saved):
+            recovered = workflow.revalidate_saved_document(production_id, row["artifact_id"])
+        elif (row["status"] == "completed" and
+              (saved.get("result", {}).get("validation_check") or {}).get("origin") == "SAVED_DOCUMENT_REVALIDATION"):
+            # A previous process may have stopped after validation but before
+            # reserving the recovery artifact. Finish that local transition.
+            recovered = saved
+        else:
+            continue
+        if recovered["status"] != "completed":
+            continue
+        # Publish a new local artifact so an invalid newer attempt does not
+        # remain the selected document. Never copy references between versions.
+        aid = _id(production_id, "saved-generation/" + recovered["artifact_id"])
+        item, _ = workflow._reserve(production_id=production_id, artifact_id=aid,
+            stage="DOCUMENT", corpus_sha256=recovered["corpus_sha256"],
+            request={"kind": "MONTHLY_SAVED_DOCUMENT_RECOVERY",
+                     "source_artifact_id": recovered["artifact_id"]},
+            parent_id=recovered["artifact_id"],
+            ready_result={**recovered["result"], "status": "completed",
+                          "origin": "SAVED_DOCUMENT_RECOVERY",
+                          "source_artifact_id": recovered["artifact_id"]})
+        pipeline_state.remember(item)
+        return True
+    return False
+
+
 def _advance(production_id, response_id=None):
     production = get_production(production_id)
     if not production or not production["corpus"]["request"].get("monthly_user"):
@@ -291,6 +325,8 @@ Les mêmes règles de preuves, chiffres, période et comparaison s’appliquent.
                 refresh_review(production_id, active["artifact_id"], response_id)
             else:
                 workflow.refresh_artifact(production_id, active["artifact_id"], response_id)
+        return
+    if _recover_saved_generation(production_id, rows):
         return
     if simple.advance(production_id):
         return
