@@ -542,7 +542,7 @@ export default function ProfileAIEditor({
       setProposalReady(false);
 
       alert(
-        "The public profile and internal profiles were updated. A manually validated editorial mandate is preserved.",
+        "Public profile saved. The editorial profile and JSON were not regenerated. Continue with Generate editorial profile.",
       );
 
     } catch (error) {
@@ -574,7 +574,7 @@ export default function ProfileAIEditor({
     if (!savedProfileText.trim()) {
 
       alert(
-        "Save a public profile before regenerating.",
+        "Save a public profile before generating the editorial profile.",
       );
 
       return;
@@ -584,7 +584,7 @@ export default function ProfileAIEditor({
     if (hasUnsavedChanges || hasEditorialChanges) {
 
       alert(
-        "Save or discard the current changes before regenerating.",
+        "Save or discard the current changes before generating the editorial profile.",
       );
 
       return;
@@ -611,7 +611,7 @@ export default function ProfileAIEditor({
       }
       setEditorialProfileText(proposal.profile_editorial_text);
       setEditorialSaveError(null);
-      alert("Proposal ready. Review the editorial text, then save it to rebuild the JSON.");
+      alert("Editorial proposal ready. Review it, then save to rebuild the JSON.");
 
     } catch (error) {
 
@@ -621,7 +621,7 @@ export default function ProfileAIEditor({
       );
 
       alert(
-        "Unable to regenerate the internal profiles.",
+        "Unable to generate the editorial proposal.",
       );
 
     } finally {
@@ -1053,9 +1053,9 @@ Priority markets
                   text-gray-500
                 "
               >
-                Answer the questions to build a more precise
-                public profile. Nothing is saved before
-                validation.
+                Generate a professional profile from the saved description
+                and favourites. Review and adjust the proposal before
+                saving. Nothing is saved automatically.
               </div>
 
             </div>
@@ -1351,7 +1351,7 @@ Priority markets
             "
           >
             {saving
-              ? "Generating and saving..."
+              ? "Saving profile..."
               : proposalReady
                 ? "Validate and save"
                 : "Save public profile"}
@@ -1391,7 +1391,7 @@ Priority markets
                   text-gray-900
                 "
               >
-                Internal GetCurator profile
+                GetCurator editorial profile and JSON
               </div>
 
               <div
@@ -1442,8 +1442,8 @@ Priority markets
               "
             >
               {regenerating
-                ? "Regenerating..."
-                : "Generate editorial proposal"}
+                ? "Generating..."
+                : "Generate editorial profile"}
             </button>
 
           </div>
@@ -1533,6 +1533,13 @@ Priority markets
 
           </div>
 
+          {editorialStatus === "STALE" && (
+            <p className="text-sm text-amber-700">
+              The public profile has changed. This pre-JSON is a previous version.
+              Generate a new editorial profile before rebuilding the JSON.
+            </p>
+          )}
+
           {editorialError && (
 
             <div
@@ -1556,13 +1563,13 @@ Priority markets
             onChange={event => setEditorialProfileText(event.target.value)}
             disabled={saving || savingEditorial || regenerating || assistantLoading}
             rows={24}
-            aria-label="Editorial monitoring profile"
+            aria-label="GetCurator editorial profile (pre-JSON)"
             placeholder="Write or paste the detailed editorial mandate here."
             className="w-full rounded-lg border border-gray-200 bg-white p-4 text-sm leading-6 text-gray-700 outline-none focus:border-ratecard-blue disabled:opacity-50"
           />
           <p className="text-xs text-gray-500">
-            Edit this mandate directly. Saving rebuilds the JSON from this text.
-            AI generation creates a proposal for review.
+            This is the pre-JSON editorial mandate. Generate, review and adjust it,
+            then save to rebuild the operational JSON.
           </p>
           {hasEditorialChanges && <p className="text-xs text-amber-600">Unsaved editorial changes</p>}
           {editorialSaveError && <p className="text-sm text-red-700">{editorialSaveError}</p>}
@@ -1576,7 +1583,7 @@ Priority markets
               </button>
             )}
             <button type="button" onClick={saveEditorialProfile}
-              disabled={saving || savingEditorial || regenerating || assistantLoading || hasUnsavedChanges || !editorialProfileText.trim()}
+              disabled={saving || savingEditorial || regenerating || assistantLoading || hasUnsavedChanges || !editorialProfileText.trim() || (editorialStatus === "STALE" && !hasEditorialChanges)}
               className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
               {savingEditorial ? "Saving and rebuilding JSON..." : "Save editorial profile and rebuild JSON"}
             </button>
