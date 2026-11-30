@@ -53,6 +53,7 @@ from core.user.user_keyword_service import (
 
 from core.user.user_profile_service import (
     get_user_profile,
+    update_user_profile,
 )
 
 from core.user.profile_orchestrator_service import (
@@ -635,23 +636,23 @@ def update_profile(
                 ),
             )
 
-        (
-            result,
-            error,
-        ) = generate_and_save_user_profile(
-            user_id=user_id,
-            geography_1=geography_1,
-            geography_2=geography_2,
-            geography_3=geography_3,
-            profile_text=profile_text,
-            language=language,
-        )
+        # Saving the public profile must not generate the editorial mandate
+        # or rebuild the JSON. Keep previously generated outputs untouched
+        # unless the source values have actually changed.
+        changed = any((
+            current_profile.get("profile_text") != profile_text,
+            current_profile.get("geography_1") != geography_1,
+            current_profile.get("geography_2") != geography_2,
+            current_profile.get("geography_3") != geography_3,
+        ))
 
-        if error:
-
-            raise HTTPException(
-                status_code=400,
-                detail=error,
+        if changed:
+            update_user_profile(
+                user_id=user_id,
+                geography_1=geography_1,
+                geography_2=geography_2,
+                geography_3=geography_3,
+                profile_text=profile_text,
             )
 
         saved_profile = (
@@ -662,14 +663,7 @@ def update_profile(
 
         return {
 
-            "status":
-                (
-                    result.get(
-                        "status"
-                    )
-                    if result
-                    else "generated"
-                ),
+            "status": "saved" if changed else "unchanged",
 
             "profile":
                 _build_public_profile(
@@ -688,7 +682,7 @@ def update_profile(
         raise HTTPException(
             status_code=500,
             detail=(
-                "Erreur lors de la génération "
+                "Erreur lors de la sauvegarde "
                 f"du profil : {error}"
             ),
         )
