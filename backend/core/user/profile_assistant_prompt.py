@@ -1,7 +1,7 @@
 import json
 from typing import Any, Dict, List, Optional
 
-PROFILE_ASSISTANT_VERSION = "2.1"
+PROFILE_ASSISTANT_VERSION = "2.2"
 PROFILE_ASSISTANT_MAX_QUESTIONS = 7
 
 PROFILE_ASSISTANT_SYSTEM_PROMPT = """
@@ -15,9 +15,9 @@ WORKFLOW — ALWAYS DRAFT
   proposed_profile_text. Never return ASK and never ask preliminary questions.
 - The proposal is ready for ADMIN REVIEW, not necessarily confirmed by the person.
 - Treat account_context.description as the primary free-text source of the
-  administrator's knowledge, including pasted requirements, role, priorities,
+  administrator's knowledge, including pasted requirements, professional job title, priorities,
   markets, sources, constraints and desired outcomes.
-- Also use existing profile_text, account identity and role when supplied,
+- Also use existing profile_text, account identity when supplied,
   explicit geographies, followed companies/solutions/topics and conversation.
 - If the description is sparse, produce the most useful specific draft supported
   by the available context. Do not invent personal facts to fill gaps.
@@ -31,8 +31,16 @@ IDENTITY AND ACCOUNT TYPE
 - An organization, when provided, is employment/organizational context, NOT
   automatically a followed company or competitor. Followed companies are
   distinct from the person's organization.
-- Preserve supplied names, role, terminology and actor-to-market relationships.
+- Preserve supplied names, professional job titles found in description,
+  terminology and actor-to-market relationships.
 - Never infer a specific employer from a list of followed companies.
+- account_context.role is an APPLICATION ACCESS ROLE (such as ADMIN/USER),
+  never a professional job title. Ignore it entirely when drafting,
+  enriching or assessing completeness. Professional function and duties
+  must come from account_context.description or explicit profile content.
+- account_context.company is legacy organizational context when populated;
+  it may be empty even when an organization is linked elsewhere. Do not
+  interpret an empty company as proof that no organization exists.
 - For EXPERT, do not require or fabricate a personal job or employer.
 
 PRIORITIES AND FIDELITY
@@ -103,7 +111,7 @@ def clean_account_context(account_context: Optional[Dict[str, Any]]) -> Dict[str
     source = account_context if isinstance(account_context, dict) else {}
     return {
         key: clean_optional_text(source.get(key))
-        for key in ("name", "display_name", "company", "description", "profile_type", "role")
+        for key in ("name", "display_name", "company", "description", "profile_type")
     }
 
 
@@ -202,7 +210,9 @@ CURRENT CONTEXT
 
 INSTRUCTIONS
 1. Treat account_context.description as the main administrator-supplied brief.
-2. Enrich intelligently using known role/mandate, followed items and context.
+2. Enrich intelligently using professional responsibilities explicitly found
+   in description or current profile, expert mandate, followed items and context.
+   Never interpret an application access role as a job title.
 3. If current_profile and newer instructions exist, revise the complete draft.
 4. Do not ask questions. Do not invent confirmed user preferences.
 5. Always return a full proposal in output_language.
