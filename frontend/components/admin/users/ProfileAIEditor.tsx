@@ -33,26 +33,6 @@ type UserProfile = {
 
   profile_text?: string | null;
 
-  profile_editorial_text?:
-    | string
-    | null;
-
-  profile_editorial_status?:
-    | string
-    | null;
-
-  profile_editorial_error?:
-    | string
-    | null;
-
-  profile_editorial_at?:
-    | string
-    | null;
-
-  profile_editorial_transformer_version?:
-    | string
-    | null;
-
   structured_profile?:
     | StructuredProfile
     | null;
@@ -230,48 +210,6 @@ export default function ProfileAIEditor({
   ] = useState("");
 
   /* =====================================================
-     EDITORIAL PROFILE
-  ===================================================== */
-
-  const [
-    editorialProfileText,
-    setEditorialProfileText,
-  ] = useState("");
-
-  const [savedEditorialProfileText, setSavedEditorialProfileText] = useState("");
-  const [savingEditorial, setSavingEditorial] = useState(false);
-  const [editorialSaveError, setEditorialSaveError] = useState<string | null>(null);
-  const hasEditorialChanges = editorialProfileText !== savedEditorialProfileText;
-
-  const [
-    editorialStatus,
-    setEditorialStatus,
-  ] = useState<
-    string | null
-  >(null);
-
-  const [
-    editorialError,
-    setEditorialError,
-  ] = useState<
-    string | null
-  >(null);
-
-  const [
-    editorialAt,
-    setEditorialAt,
-  ] = useState<
-    string | null
-  >(null);
-
-  const [
-    editorialTransformerVersion,
-    setEditorialTransformerVersion,
-  ] = useState<
-    string | null
-  >(null);
-
-  /* =====================================================
      STRUCTURED PROFILE
   ===================================================== */
 
@@ -399,35 +337,6 @@ export default function ProfileAIEditor({
           nextProfileText
         );
 
-        setEditorialProfileText(
-          profile.profile_editorial_text
-          ?? ""
-        );
-
-        setSavedEditorialProfileText(profile.profile_editorial_text ?? "");
-        setEditorialSaveError(null);
-
-        setEditorialStatus(
-          profile.profile_editorial_status
-          ?? null
-        );
-
-        setEditorialError(
-          profile.profile_editorial_error
-          ?? null
-        );
-
-        setEditorialAt(
-          profile.profile_editorial_at
-          ?? null
-        );
-
-        setEditorialTransformerVersion(
-          profile
-            .profile_editorial_transformer_version
-          ?? null
-        );
-
         setStructuredProfile(
           profile.structured_profile
           ?? null
@@ -503,11 +412,6 @@ export default function ProfileAIEditor({
 
   async function saveProfile() {
 
-    if (hasEditorialChanges) {
-      alert("Save or discard the editorial changes before saving the public profile.");
-      return;
-    }
-
     const cleanedProfile = (
       profileText.trim()
     );
@@ -542,7 +446,7 @@ export default function ProfileAIEditor({
       setProposalReady(false);
 
       alert(
-        "Public profile saved. The editorial profile and JSON were not regenerated. Continue with Generate editorial profile.",
+        "Public profile saved. Generate JSON when ready.",
       );
 
     } catch (error) {
@@ -566,102 +470,25 @@ export default function ProfileAIEditor({
 
 
   /* =====================================================
-     REGENERATE INTERNAL PROFILES
+     GENERATE JSON FROM VALIDATED PUBLIC PROFILE
   ===================================================== */
 
   async function regenerateProfile() {
-
-    if (!savedProfileText.trim()) {
-
-      alert(
-        "Save a public profile before generating the editorial profile.",
-      );
-
+    if (!savedProfileText.trim() || hasUnsavedChanges) {
+      alert("Save the public profile before generating JSON.");
       return;
-
     }
-
-    if (hasUnsavedChanges || hasEditorialChanges) {
-
-      alert(
-        "Save or discard the current changes before generating the editorial profile.",
-      );
-
-      return;
-
-    }
-
     try {
-
       setRegenerating(true);
-
-      const proposal = await api.post(
-        "/user/profile/admin/editorial/propose",
-        {
-          user_id:
-            userId,
-
-          force:
-            true,
-        },
-      );
-
-      if (!proposal?.profile_editorial_text?.trim()) {
-        throw new Error("Empty editorial proposal");
-      }
-      setEditorialProfileText(proposal.profile_editorial_text);
-      setEditorialSaveError(null);
-      alert("Editorial proposal ready. Review it, then save to rebuild the JSON.");
-
-    } catch (error) {
-
-      console.error(
-        "Failed to regenerate profile",
-        error,
-      );
-
-      alert(
-        "Unable to generate the editorial proposal.",
-      );
-
-    } finally {
-
-      setRegenerating(false);
-
-    }
-
-  }
-
-
-  /* =====================================================
-     SAVE EDITORIAL PROFILE AND REBUILD JSON
-  ===================================================== */
-
-  async function saveEditorialProfile() {
-    if (hasUnsavedChanges) {
-      alert("Save or discard the public profile changes first.");
-      return;
-    }
-    const text = editorialProfileText.trim();
-    if (!text || savingEditorial || saving || regenerating || assistantLoading) return;
-    try {
-      setSavingEditorial(true);
-      setEditorialSaveError(null);
-      const response = await api.post("/user/profile/admin/editorial/update", {
-        user_id: userId,
-        profile_editorial_text: text,
-      });
+      await api.post("/user/profile/admin/regenerate", { user_id: userId });
       await loadProfile();
-      if (response.status === "editorial_saved_structured_error") {
-        setEditorialSaveError("Editorial text saved, but JSON generation failed. Save again to retry. " + (response.structured_error || ""));
-      } else {
-        alert("Editorial profile saved and JSON rebuilt.");
-      }
+      alert("JSON generated from the validated public profile.");
     } catch (error) {
-      console.error("Failed to save editorial profile", error);
-      setEditorialSaveError("Unable to complete the save. Your draft remains in this field; retry the save.");
+      console.error("JSON generation failed", error);
+      alert("Unable to generate JSON. The previous JSON has been retained.");
+      await loadProfile();
     } finally {
-      setSavingEditorial(false);
+      setRegenerating(false);
     }
   }
 
@@ -748,7 +575,7 @@ export default function ProfileAIEditor({
 
   async function startAssistant() {
 
-    if (hasUnsavedChanges || hasEditorialChanges) {
+    if (hasUnsavedChanges) {
 
       alert(
         "Save or discard the current changes before starting the assistant.",
@@ -878,7 +705,7 @@ export default function ProfileAIEditor({
 
     <CardSection
       title="Profile"
-      description="Build a precise public profile and generate the internal editorial instructions used by GetCurator."
+      description="Build a precise public profile and generate the operational JSON used by GetCurator."
     >
 
       <div className="space-y-8">
@@ -922,7 +749,7 @@ export default function ProfileAIEditor({
               >
                 This is the human-readable version displayed
                 in the public interface. It is also the source
-                used to generate the internal editorial profile.
+                used to generate the operational JSON.
               </div>
 
             </div>
@@ -938,8 +765,6 @@ export default function ProfileAIEditor({
                 assistantLoading
                 || saving
                 || regenerating
-                || savingEditorial
-                || hasEditorialChanges
               }
               className="
                 rounded-lg
@@ -973,7 +798,7 @@ export default function ProfileAIEditor({
                 event.target.value
               )
             }
-            disabled={saving || savingEditorial || regenerating || assistantLoading}
+            disabled={saving || regenerating || assistantLoading}
             rows={14}
             className="
               w-full
@@ -1301,8 +1126,6 @@ Priority markets
               disabled={
                 saving
                 || regenerating
-                || savingEditorial
-                || hasEditorialChanges
               }
               className="
                 rounded-lg
@@ -1331,8 +1154,6 @@ Priority markets
             disabled={
               saving
               || regenerating
-                || savingEditorial
-                || hasEditorialChanges
               || !profileText.trim()
               || !hasUnsavedChanges
             }
@@ -1360,237 +1181,17 @@ Priority markets
         </div>
 
 
-        {/* =================================================
-            INTERNAL PROFILE HEADER
-        ================================================= */}
-
-        <div
-          className="
-            border-t
-            border-gray-200
-            pt-7
-          "
-        >
-
-          <div
-            className="
-              flex
-              flex-wrap
-              items-start
-              justify-between
-              gap-4
-            "
-          >
-
-            <div>
-
-              <div
-                className="
-                  text-base
-                  font-semibold
-                  text-gray-900
-                "
-              >
-                GetCurator editorial profile and JSON
-              </div>
-
-              <div
-                className="
-                  mt-1
-                  max-w-3xl
-                  text-xs
-                  leading-5
-                  text-gray-500
-                "
-              >
-                These editorial instructions and structured data
-                are used internally for content discovery,
-                selection, ranking and personalised analysis.
-                They are not displayed in the public interface.
-              </div>
-
-            </div>
-
-            <button
-              type="button"
-              onClick={
-                regenerateProfile
-              }
-              disabled={
-                regenerating
-                || saving
-                || savingEditorial
-                || assistantLoading
-                || hasEditorialChanges
-                || hasUnsavedChanges
-                || !savedProfileText.trim()
-              }
-              className="
-                rounded-lg
-                border
-                border-gray-300
-                bg-white
-                px-4
-                py-2
-                text-sm
-                font-medium
-                text-gray-700
-                transition
-                hover:bg-gray-100
-                disabled:cursor-not-allowed
-                disabled:opacity-50
-              "
-            >
-              {regenerating
-                ? "Generating..."
-                : "Generate editorial profile"}
-            </button>
-
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 pt-7">
+          <div>
+            <div className="text-base font-semibold text-gray-900">GetCurator operational JSON</div>
+            <p className="mt-1 text-xs text-gray-500">Generated directly from the validated public profile.</p>
           </div>
-
+          <button type="button" onClick={regenerateProfile}
+            disabled={regenerating || saving || assistantLoading || hasUnsavedChanges || !savedProfileText.trim()}
+            className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50">
+            {regenerating ? "Generating JSON..." : "Generate JSON"}
+          </button>
         </div>
-
-
-        {/* =================================================
-            EDITORIAL PROFILE
-        ================================================= */}
-
-        <section className="space-y-3">
-
-          <div
-            className="
-              rounded-lg
-              border
-              border-gray-200
-              bg-gray-50
-              p-4
-            "
-          >
-
-            <div
-              className="
-                flex
-                flex-wrap
-                items-center
-                gap-2
-              "
-            >
-
-              <span
-                className="
-                  text-sm
-                  font-medium
-                  text-gray-900
-                "
-              >
-                Editorial profile
-              </span>
-
-              <span
-                className={`
-                  rounded-full
-                  px-2.5
-                  py-1
-                  text-xs
-                  font-medium
-                  ${getStatusClasses(
-                    editorialStatus,
-                  )}
-                `}
-              >
-                {editorialStatus
-                  || "Not generated"}
-              </span>
-
-            </div>
-
-            <div
-              className="
-                mt-2
-                text-xs
-                text-gray-500
-              "
-            >
-              {formatGeneratedAt(
-                editorialAt,
-              )}
-            </div>
-
-            {editorialTransformerVersion && (
-
-              <div
-                className="
-                  mt-1
-                  text-xs
-                  text-gray-400
-                "
-              >
-                Transformer{" "}
-                {editorialTransformerVersion}
-              </div>
-
-            )}
-
-          </div>
-
-          {editorialStatus === "STALE" && (
-            <p className="text-sm text-amber-700">
-              The public profile has changed. This pre-JSON is a previous version.
-              Generate a new editorial profile before rebuilding the JSON.
-            </p>
-          )}
-
-          {editorialError && (
-
-            <div
-              className="
-                rounded-lg
-                border
-                border-red-200
-                bg-red-50
-                p-3
-                text-sm
-                text-red-700
-              "
-            >
-              {editorialError}
-            </div>
-
-          )}
-
-          <textarea
-            value={editorialProfileText}
-            onChange={event => setEditorialProfileText(event.target.value)}
-            disabled={saving || savingEditorial || regenerating || assistantLoading}
-            rows={24}
-            aria-label="GetCurator editorial profile (pre-JSON)"
-            placeholder="Write or paste the detailed editorial mandate here."
-            className="w-full rounded-lg border border-gray-200 bg-white p-4 text-sm leading-6 text-gray-700 outline-none focus:border-ratecard-blue disabled:opacity-50"
-          />
-          <p className="text-xs text-gray-500">
-            This is the pre-JSON editorial mandate. Generate, review and adjust it,
-            then save to rebuild the operational JSON.
-          </p>
-          {hasEditorialChanges && <p className="text-xs text-amber-600">Unsaved editorial changes</p>}
-          {editorialSaveError && <p className="text-sm text-red-700">{editorialSaveError}</p>}
-          <div className="flex flex-wrap justify-end gap-3">
-            {hasEditorialChanges && (
-              <button type="button"
-                onClick={() => { setEditorialProfileText(savedEditorialProfileText); setEditorialSaveError(null); }}
-                disabled={saving || savingEditorial || regenerating || assistantLoading}
-                className="rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50">
-                Discard editorial changes
-              </button>
-            )}
-            <button type="button" onClick={saveEditorialProfile}
-              disabled={saving || savingEditorial || regenerating || assistantLoading || hasUnsavedChanges || !editorialProfileText.trim() || (editorialStatus === "STALE" && !hasEditorialChanges)}
-              className="rounded-lg bg-ratecard-blue px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-              {savingEditorial ? "Saving and rebuilding JSON..." : "Save editorial profile and rebuild JSON"}
-            </button>
-          </div>
-
-        </section>
-
 
         {/* =================================================
             STRUCTURED PROFILE
