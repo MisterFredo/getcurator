@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { api } from "@/lib/api";
 import EditorialBulk from "@/components/admin/editorial/EditorialBulk";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -30,6 +31,23 @@ function safeSourceUrl(value?: string | null) {
     return ["http:", "https:"].includes(url.protocol) ? url.href : undefined;
   } catch {
     return undefined;
+  }
+}
+
+async function loadEditionsForDate(day: string): Promise<EditionSummary[]> {
+  const items = new Map<string, EditionSummary>();
+  let offset = 0;
+  for (;;) {
+    const response = await api.get(
+      `/editorial/daily-editions?date=${encodeURIComponent(day)}&limit=100&offset=${offset}`,
+    );
+    if (!Array.isArray(response?.editions)) {
+      throw new Error("Réponse invalide lors du chargement des éditions.");
+    }
+    const editions = response.editions as EditionSummary[];
+    for (const item of editions) items.set(item.edition_id, item);
+    if (editions.length < 100) return Array.from(items.values());
+    offset += 100;
   }
 }
 
@@ -98,6 +116,9 @@ export default function EditorialPage() {
   const [pages, setPages] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [dayEditions, setDayEditions] = useState<{
+    date: string; items: EditionSummary[]; loading: boolean; error: string;
+  }>({ date: "", items: [], loading: false, error: "" });
   const [edition, setEdition] = useState<Edition>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -137,6 +158,18 @@ export default function EditorialPage() {
     });
     return () => { stopped = true; };
   }, [pages, revision]);
+
+  useEffect(() => {
+    if (!date) return;
+    let stopped = false;
+    setDayEditions({ date, items: [], loading: true, error: "" });
+    void loadEditionsForDate(date).then(items => {
+      if (!stopped) setDayEditions({ date, items, loading: false, error: "" });
+    }).catch(err => {
+      if (!stopped) setDayEditions({ date, items: [], loading: false, error: errorMessage(err) });
+    });
+    return () => { stopped = true; };
+  }, [date, revision]);
 
   useEffect(() => {
     if (!job?.job_id || !active || busy) return;
@@ -205,6 +238,11 @@ export default function EditorialPage() {
 
   const articles = new Map(edition?.contents.map(item => [item.id_content, item]));
   const unassigned = edition?.unassigned_content_ids ?? [];
+  const dayReady = dayEditions.date === date && !dayEditions.loading;
+  const selectedEditions = dayEditions.date === date ? dayEditions.items : [];
+  const calendarHistory = dayReady && !dayEditions.error
+    ? [...history.filter(item => item.date !== date), ...selectedEditions]
+    : history;
 
   function renderArticle(id: string) {
     const article = articles.get(id);
@@ -267,7 +305,7 @@ export default function EditorialPage() {
         <h2 className="mb-3 font-semibold">Productions quotidiennes</h2>
         <div className="space-y-5">
           <EditorialBulk dates={selectedDates} onUpdate={() => setRevision(value => value + 1)} />
-          <Calendar history={history} date={date} onSelect={selectDate} selected={selectedDates}
+          <Calendar history={calendarHistory} date={date} onSelect={selectDate} selected={selectedDates}
             lastDay={lastDay} toggle={day => setSelectedDates(current =>
               current.includes(day) ? current.filter(item => item !== day) : [...current, day]
             )} />
@@ -280,10 +318,14 @@ export default function EditorialPage() {
         </div>
         {date && <div className="mt-5 border-t pt-4">
           <h3 className="mb-2 font-semibold">Éditions du {date}</h3>
-          {history.some(item => item.date === date) ?
-            <ul className="space-y-2">{history.filter(item => item.date === date).map(item => <li key={item.edition_id}>
+          {!dayReady ? <p role="status" className="text-sm text-slate-600">Chargement des éditions du {date}…</p> :
+            dayEditions.error ? <div role="alert" className="space-y-2 text-sm text-red-700">
+              <p>{dayEditions.error}</p>
+              <button type="button" className={button} onClick={() => setRevision(value => value + 1)}>Réessayer</button>
+            </div> : selectedEditions.length > 0 ?
+            <ul className="space-y-2">{selectedEditions.map(item => <li key={item.edition_id}>
               <button className={button} onClick={() => void openEdition(item.edition_id)}>{item.universe_label} · {item.content_count} contenus traités</button>
-            </li>)}</ul> : <p className="text-sm text-slate-600">Aucune édition chargée pour cette date.</p>}
+            </li>)}</ul> : <p className="text-sm text-slate-600">Aucune édition terminée pour cette date.</p>}
         </div>}
       </section>
       {edition && <>
