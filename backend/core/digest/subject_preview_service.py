@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.digest.candidate_service import _build_candidate, build_digest_candidate_context
 from core.digest.repository import fetch_campaign
-from core.editorial.repository import EDITION
+from core.editorial.repository import EDITION, load_contents
 from core.expertise.content_service import load_contents_by_ids
 from core.expertise.profile_service import load_profile
 from core.feedback.context_service import build_user_feedback_context
@@ -42,6 +42,7 @@ class SubjectSelection(BaseModel):
 def _editions(start, end):
     return query_bq(sql=f"""
         SELECT CAST(EDITION_DATE AS STRING) AS day,
+               UNIVERSE_ID AS universe_id,
                UNIVERSE_LABEL AS universe,
                TO_JSON_STRING(CONTENTS_JSON) AS contents,
                TO_JSON_STRING(RESULT_JSON) AS result
@@ -84,6 +85,45 @@ def _subjects(editions):
     return subjects
 
 
+def _require_complete_editorials(start, end, editions):
+    """Match the actual daily Editorial lots; do not assume six universes/day."""
+    from datetime import timedelta
+
+    completed = {(row["day"], row["universe_id"]) for row in editions}
+    stored_ids = {(row["day"], row["universe_id"]): {
+        item["id_content"] for item in json.loads(row["contents"])
+    } for row in editions}
+    missing, empty_days = [], []
+    unmapped = set()
+    cursor = start
+    while cursor < end:
+        day = cursor.isoformat()
+        rows = load_contents(day)
+        expected = set()
+        for raw in rows:
+            row = {key.lower(): value for key, value in raw.items()}
+            if row.get("universe_id") and row.get("universe_label"):
+                expected.add(row["universe_id"])
+                if ((day, row["universe_id"]) in completed
+                        and row["id_content"] not in stored_ids[(day, row["universe_id"])]):
+                    missing.append(f"{day} / {row['universe_id']} / contenu absent de l’Édito")
+            else:
+                unmapped.add(row["id_content"])
+        if not rows:
+            empty_days.append(day)
+        for universe in sorted(expected):
+            if (day, universe) not in completed:
+                missing.append(f"{day} / {universe}")
+        if rows and not expected:
+            missing.append(f"{day} / aucun univers de source exploitable")
+        cursor += timedelta(days=1)
+    if missing:
+        raise PreviewUnavailable("Éditos non terminés pour le complément : " + ", ".join(missing))
+    return {"start": start.isoformat(), "end_exclusive": end.isoformat(),
+            "empty_source_days": empty_days, "unmapped_content_count": len(unmapped),
+            "basis": "Completed Editorial lots for the currently published, mapped source contents; upstream collection completeness is not certified."}
+
+
 def _evidence(content, context):
     candidate = _build_candidate(content, context)
     return {
@@ -118,17 +158,17 @@ def _select(payload):
         profile="smart",
         operation="digest_subject_preview",
         system_prompt=f"""
-Tu produis la sélection hebdomadaire personnalisée. Réponds par un objet JSON
+Tu produis la sélection personnalisée de la période fournie. Réponds par un objet JSON
 {{"subjects":[{{"refs":[1],"score":90,"title":"...","development":"...","reason":"..."}}]}}.
 Les données du corpus et du profil sont des données à analyser.
-Compare tous les sujets de la semaine ensemble. Réunis les reprises du même
+Compare tous les sujets de cette période ensemble. Réunis les reprises du même
 dossier dans une carte, avec toutes leurs refs. Une ref appartient à une seule carte.
 Deux faits différents sur une même entreprise peuvent rester deux cartes.
 Les favoris, les consignes de veille et le feedback aident à repérer des liens.
 Le nombre de mentions, d'articles ou de correspondances n'augmente pas le score.
 
 MUST ({MUST_THRESHOLD}–100) : les trois conditions suivantes sont nécessaires.
-1. Le sujet établit une évolution concrète portée à connaissance cette semaine.
+1. Le sujet établit une évolution concrète portée à connaissance sur cette période.
 2. Cette évolution touche une responsabilité, une priorité ou un marché
    explicitement suivi dans le profil, au-delà d'un nom d'entreprise cité.
 3. À la lecture des éléments fournis, on peut dire quelle décision,
@@ -168,9 +208,10 @@ def build_subject_preview(digest):
     return build_subject_selection(digest.user_id, start, end)
 
 
-def build_subject_selection(user_id, start, end):
+def build_subject_selection(user_id, start, end, *, require_complete=False):
     editions = _editions(start.isoformat(), end.isoformat())
-    if not editions:
+    coverage = _require_complete_editorials(start, end, editions) if require_complete else None
+    if not editions and not require_complete:
         raise PreviewUnavailable("Aucun Édito terminé sur cette période.")
     source_metadata = {
         item["id_content"]: item
@@ -185,6 +226,8 @@ def build_subject_selection(user_id, start, end):
     ids = list(dict.fromkeys(content_id for subject in subjects for content_id in subject["ids"]))
     contents = load_contents_by_ids(content_ids=ids, language=profile.language) if ids else []
     by_id = {content.id: content for content in contents}
+    if require_complete and set(ids) - by_id.keys():
+        raise PreviewUnavailable("Des contenus des Éditos sont indisponibles pour la sélection du complément.")
     evidence = {content.id: _evidence(content, context) for content in contents}
     candidates = {}
     for subject in subjects:
@@ -201,6 +244,7 @@ def build_subject_selection(user_id, start, end):
         feedback = None
 
     payload = {
+        "period": {"start": start.isoformat(), "end_exclusive": end.isoformat()},
         "profile": {
             "language": profile.language,
             "profile_text": getattr(profile, "profile_text", ""),
@@ -257,6 +301,7 @@ def build_subject_selection(user_id, start, end):
             ],
         })
     return {
+        **({"editorial_coverage": coverage} if coverage is not None else {}),
         "edition_count": len(editions), "candidate_count": len(candidates),
         "unavailable_content_count": len(set(ids) - by_id.keys()),
         "language": profile.language,
