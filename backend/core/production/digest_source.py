@@ -16,6 +16,35 @@ EVIDENCE_FIELDS = (
     "excerpt", "signal_analytique", "mecanique_expliquee",
     "enjeu_strategique", "point_de_friction", "chiffres",
 )
+TEXT_FIELDS = ("title", *[field for field in EVIDENCE_FIELDS if field != "chiffres"])
+
+
+def _localized_projection():
+    # JSON access tolerates historical schemas without a translated column.
+    # Column names are from this fixed allowlist, never from request data.
+    return ",\n".join(
+        f"COALESCE(NULLIF(JSON_VALUE(TO_JSON(c), '$.{field.upper()}_{language.upper()}'), ''), "
+        f"JSON_VALUE(TO_JSON(c), '$.{field}_{language}')) AS {field}_{language}"
+        for field in TEXT_FIELDS for language in ("en", "fr")
+    )
+
+
+def _resolve_content_text(content, language):
+    """Keep legacy evidence; fill absent text with literal stored translations."""
+    content = dict(content)
+    preferred = "fr" if str(language).lower() == "fr" else "en"
+    order = (preferred, "en" if preferred == "fr" else "fr")
+    for field in TEXT_FIELDS:
+        localized = {lang: content.pop(f"{field}_{lang}", None) for lang in ("en", "fr")}
+        original = content.get(field)
+        if isinstance(original, str) and original.strip():
+            continue
+        for lang in order:
+            value = localized[lang]
+            if isinstance(value, str) and value.strip():
+                content[field] = value
+                break
+    return content
 
 DIGEST_INSTRUCTIONS = """
 SOURCES DIGESTS V2 : les payloads source_type=DIGEST_SUBJECT contiennent
@@ -99,11 +128,13 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
                DATE(published_at, 'Europe/Paris') AS publication_day,
                source_id, source_title, source_url,
                signal_analytique, mecanique_expliquee, enjeu_strategique,
-               point_de_friction, chiffres
-        FROM `{CONTENT_TABLE}`
+               point_de_friction, chiffres,
+               {_localized_projection()}
+        FROM `{CONTENT_TABLE}` c
         WHERE id_content IN UNNEST(@ids)
         ORDER BY published_at, id_content
     """, params={"ids": refs}) or []
+    contents = [_resolve_content_text(content, document.get("language") or "en") for content in contents]
     found = [c["content_id"] for c in contents]
     if len(found) != len(set(found)):
         raise ValueError("Plusieurs lignes de contenus partagent un même identifiant.")
