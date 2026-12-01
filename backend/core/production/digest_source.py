@@ -90,6 +90,8 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
         if content.get("id")
     ))
     if not refs:
+        if document.get("selection_status") == "completed" and not document.get("cards"):
+            raise ValueError(f"Le Digest {digest_id} n’a aucun contenu dans la période choisie.")
         raise ValueError(f"Le Digest {digest_id} ne contient aucune référence de contenu.")
 
     contents = query_bq(sql=f"""
@@ -111,8 +113,11 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
     if any(c.get("publication_day") is None for c in contents):
         raise ValueError("Un contenu lié au Digest est sans date de publication.")
 
+    digest_start = date.fromisoformat(str(row["PERIOD_START"])[:10])
+    digest_end_exclusive = date.fromisoformat(str(row["PERIOD_END"])[:10])
     retained = [jsonable_encoder(c) for c in contents
-                if start <= c["publication_day"] <= end]
+                if start <= c["publication_day"] <= end
+                and digest_start <= c["publication_day"] < digest_end_exclusive]
     eligible_ids = {c["content_id"] for c in retained}
     if not retained:
         raise ValueError(f"Le Digest {digest_id} n’a aucun contenu dans la période choisie.")
@@ -153,6 +158,10 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
         "digest_period_start": str(row["PERIOD_START"]),
         "digest_period_end_exclusive": str(row["PERIOD_END"]),
         "digest_generated_at": str(row["GENERATED_AT"]),
+        "digest_is_provisional": document.get("is_provisional", False),
+        "digest_coverage_end": document.get("coverage_end") or str(digest_end_exclusive - timedelta(days=1)),
+        "digest_week_end": document.get("week_end") or str(digest_start + timedelta(days=6)),
+        "digest_editorial_coverage": document.get("editorial_coverage"),
         "profile": document.get("profile"),
         "current_profile_context": jsonable_encoder(profile_cache[user_id]),
         "editorial_topics": topics, "contents": retained,
