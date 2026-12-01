@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261129-scaled-displays-v13"
+NUMERIC_VALIDATOR_REVISION = "20261201-monthly-pagination-v14"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -56,6 +56,8 @@ spécifique ou voisin si la source ne l'établit pas explicitement.
 SOURCES : bibliographie, pas de longue répétition du texte du rapport.
 
 Chaque page vise 100-160 mots ; moins si elle contient un graphique.
+Le total des paragraphes et des puces ne doit jamais dépasser 2200 caractères
+par page. Répartis les développements sur plusieurs pages si nécessaire.
 Maximum 3 paragraphes, 4 puces, 4 indicateurs, 3 précautions.
 Ne mets pas de Markdown, HTML, URL ou identifiants techniques dans
 les paragraphes : ce sont des chaînes de texte destinées au lecteur.
@@ -444,9 +446,13 @@ def normalize_monthly_layouts(payload, normalizations=None):
 
 def document_from_saved_text(text, corpus, citation_mode=None, catalog_sha256=None, normalizations=None):
     monthly = bool(corpus.request.monthly_user)
+    def monthly_pages(payload):
+        from core.production.monthly_document_layout import prepare_monthly_pages
+        return prepare_monthly_pages(normalize_monthly_layouts(payload, normalizations),
+            getattr(corpus.request, "output_language", "en"), normalizations)
     if citation_mode is None:
         if monthly:
-            return ProductionDocument.model_validate(normalize_monthly_layouts(json.loads(text), normalizations))
+            return ProductionDocument.model_validate(monthly_pages(json.loads(text)))
         return ProductionDocument.model_validate_json(text)
     from core.production.evidence_catalog import CATALOG_MODE, build_catalog, hydrate_sources
     if citation_mode != CATALOG_MODE:
@@ -459,7 +465,7 @@ def document_from_saved_text(text, corpus, citation_mode=None, catalog_sha256=No
         raise ValueError("Le catalogue de preuves ne correspond pas à celui de la génération.")
     hydrated = hydrate_sources(payload, catalog)
     if monthly:
-        hydrated = normalize_monthly_layouts(hydrated, normalizations)
+        hydrated = monthly_pages(hydrated)
     return ProductionDocument.model_validate(hydrated)
 
 
