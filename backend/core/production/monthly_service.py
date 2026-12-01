@@ -300,8 +300,15 @@ def _recover_saved_generation(production_id, rows):
     documents = [row for row in rows if row["stage"] == "DOCUMENT"]
     if not documents or max(documents, key=lambda row: row["version_number"])["status"] == "completed":
         return False
+    newest = _detail(production_id, max(documents, key=lambda row: row["version_number"]))
+    if (newest.get("request") or {}).get("kind") == simple.REPAIR_KIND:
+        return False
     for row in sorted(documents, key=lambda item: item["version_number"], reverse=True):
         saved = _detail(production_id, row)
+        if (saved.get("request") or {}).get("kind") == simple.REPAIR_KIND:
+            # Its saved text is an edits/resolved_issues patch. Only the simple
+            # repair service may apply it to the frozen parent and revalidate it.
+            continue
         if row["status"] == "validation_failed" and workflow.needs_saved_document_revalidation(saved):
             recovered = workflow.revalidate_saved_document(production_id, row["artifact_id"])
         elif (row["status"] == "completed" and
