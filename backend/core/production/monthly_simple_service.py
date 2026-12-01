@@ -24,7 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
-METRIC_REPAIR_REVISION = "monthly-metric-text-repair-v1"
+METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v2"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -92,11 +92,7 @@ Réponds avec issues uniquement ; une liste vide signifie aucun défaut matérie
 REPAIR_INSTRUCTIONS = """
 Corrige en UNE passe les remarques de la relecture globale, dans la langue du
 rapport. Retourne seulement des edits ciblés et les indices des issues résolues.
-Conserve toute autre partie du document. Les emplacements supplémentaires
-autorisés sur des pages partageant une preuve servent uniquement à corriger
-les reprises du même constat signalé : ne les utilise pas pour réécrire les pages.
-Vérifie les reprises dans synthèse, analyse et conclusion ; un mécanisme non
-étayé retiré d’une recommandation ne doit pas rester affirmé dans sa synthèse. Aucun ajout de source ou de chiffre,
+Conserve toute autre partie du document. Aucun ajout de source ou de chiffre,
 aucun changement de périmètre ou de structure des pages. Pour un texte, donne
 un remplacement non vide ; pour une métrique non étayée, text=null la retire.
 Pour une métrique étayée dont seul le libellé, le contexte ou le qualificatif
@@ -105,6 +101,7 @@ display_value, label, context, source_id. Conserve strictement value et source_i
 Seuls display_value, label et context peuvent changer, selon les preuves figées.
 Les edits doivent utiliser les emplacements repairable_locations fournis.
 Chaque indice résolu doit correspondre à un passage réellement modifié.
+Les indices sont à base zéro : la première issue porte l’indice 0.
 Si une remarque ne peut être résolue avec les preuves disponibles, conserve-la
 non résolue. Ne prétends pas la résoudre par une paraphrase identique.
 Les faits sont étayés par les sources ; la méthode par le document et le brief.
@@ -285,31 +282,25 @@ def review_jobs(document, corpus):
 
 def _repairable(document, issues):
     allowed = _locations(document)
-    targets = list(dict.fromkeys(issue["location"] for issue in issues if issue["location"] in allowed
+    return list(dict.fromkeys(issue["location"] for issue in issues if issue["location"] in allowed
         and re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway)|(?:paragraphs|bullets|cautions|metrics)/\d+)", issue["location"])))
-    # Related text may repeat the flagged premise in a summary or conclusion.
-    # Anchor scope to exact frozen passages of the same content, never labels.
-    sources = {source["id"]: source for source in document.get("sources", [])}
-    def witnesses(page):
-        result = set()
-        for sid in page.get("source_ids", []):
-            source = sources.get(sid) or {}
-            cid = source.get("content_id")
-            if cid:
-                result.add(("content", cid))
-            elif source.get("json_pointer"):
-                result.add(("passage", source.get("report_id"), source.get("report_version"), source["json_pointer"]))
-        return result
-    anchors = set()
-    for pointer in targets:
-        anchors.update(witnesses(document["pages"][int(pointer.split("/")[2])]))
-    for pointer in allowed:
-        if not re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway)|(?:paragraphs|bullets|cautions)/\d+)", pointer):
-            continue
-        page = document["pages"][int(pointer.split("/")[2])]
-        if page.get("layout") not in {"COVER", "SOURCES"} and anchors & witnesses(page) and pointer not in targets:
-            targets.append(pointer)
-    return targets
+
+
+def _metric_correction(text):
+    """Accept the same strict object with one historical JSON escaping layer."""
+    try:
+        return MetricCorrection.model_validate_json(text).model_dump(mode="json")
+    except ValueError as original:
+        try:
+            value = json.loads(text)
+        except ValueError:
+            try:
+                value = json.loads('"' + text + '"')
+            except ValueError:
+                raise original
+        if not isinstance(value, str):
+            raise original
+        return MetricCorrection.model_validate_json(value).model_dump(mode="json")
 
 
 def apply_edits(document, issues, raw):
@@ -317,6 +308,10 @@ def apply_edits(document, issues, raw):
     allowed = set(_repairable(document, issues))
     edited = [edit["location"] for edit in parsed["edits"]]
     resolved = parsed["resolved_issues"]
+    # A complete one-based enumeration is unambiguous: every issue must also
+    # have a changed location below. Never guess the base for a partial subset.
+    if issues and set(resolved) == set(range(1, len(issues) + 1)):
+        resolved = [index - 1 for index in resolved]
     if len(set(edited)) != len(edited) or set(edited) - allowed:
         raise ValueError("La correction modifie un champ non signalé ou dupliqué.")
     if len(set(resolved)) != len(resolved) or any(i < 0 or i >= len(issues) for i in resolved):
@@ -334,7 +329,7 @@ def apply_edits(document, issues, raw):
             if text is None:
                 removals.append((index, offset))
             else:
-                metric = MetricCorrection.model_validate_json(text).model_dump(mode="json")
+                metric = _metric_correction(text)
                 old = document["pages"][index]["metrics"][offset]
                 if metric["value"] != old["value"] or metric["source_id"] != old["source_id"]:
                     raise ValueError("La valeur et la source d’une métrique corrigée doivent rester identiques.")
@@ -414,6 +409,9 @@ def _submit(pid, aid, stage, request, payload, model_class, instructions):
     schema = model_class.model_json_schema()
     if model_class is Assessment:
         schema["$defs"]["Finding"]["properties"]["location"] = {"type": "string", "enum": list(_locations(payload["document"]))}
+    elif model_class is Repair:
+        schema["properties"]["resolved_issues"]["items"].update(
+            minimum=0, maximum=len(payload["issues"]) - 1)
     def submit(accepted):
         with client() as connection:
             response = connection.responses.create(
@@ -483,16 +481,23 @@ def _release_id(pid, root, repair):
     return _id(pid, "release/" + root["artifact_id"] + suffix)
 
 
-def _recover_saved_repair(pid, repair):
-    """Reapply the saved response after the known old metric-contract rejection."""
+def _can_recover_saved_repair(repair):
     if not repair or repair["status"] != "validation_failed":
+        return False
+    if (repair.get("request") or {}).get("kind") != REPAIR_KIND:
+        return False
+    if repair["request"].get("saved_repair_revalidation") == METRIC_REPAIR_REVISION:
+        return False
+    text = (repair.get("result") or {}).get("text")
+    return isinstance(text, str) and bool(text.strip())
+
+
+def _recover_saved_repair(pid, repair):
+    """Reapply a saved patch with its own contract, never as a full document."""
+    if not _can_recover_saved_repair(repair):
         return None
     result = repair.get("result") or {}
-    if (result.get("error") or {}).get("message") != "Une métrique peut être retirée, pas réinventée.":
-        return None
-    text = result.get("text")
-    if not isinstance(text, str) or not text.strip():
-        return None
+    text = result["text"]
     aid = _saved_repair_id(pid, repair)
     existing = _get(pid, aid)
     if existing:
@@ -503,12 +508,15 @@ def _recover_saved_repair(pid, repair):
     if not review or _hash(review["result"]["assessment"]) != request["assessment_sha256"]:
         raise workflow.WorkflowConflict("La relecture a changé.")
     recovered = {**result, "status": "completed", "error": None,
-                 "saved_response_origin": repair["artifact_id"]}
+                 "saved_response_origin": repair["artifact_id"],
+                 "saved_patch_validation": {"revision": METRIC_REPAIR_REVISION,
+                     "saved_text_sha256": _hash(text), "corpus_sha256": corpus.corpus_sha256}}
     try:
         raw = json.loads(text)
         candidate, resolved = apply_edits(parent["result"]["document"], review["result"]["assessment"]["issues"], raw)
         _validated(candidate, corpus)
         recovered.update(document=candidate, resolved_issues=resolved, repair=raw)
+        recovered["saved_patch_validation"]["document_sha256"] = _hash(candidate)
     except (ValueError, KeyError, TypeError, IndexError) as exc:
         recovered.update(status="validation_failed", document=None, error={"message": str(exc)})
     saved, _ = repo.reserve_artifact(pid, aid, "DOCUMENT", corpus.corpus_sha256,
@@ -622,6 +630,12 @@ def detail(pid):
     if release:
         result = release["result"]
         passed = result["review"]["passed"]
+        if not passed and _can_recover_saved_repair(repair):
+            return {"status": "revalidating", "document": None, "document_artifact_id": None,
+                "error": None, "review_progress": review_progress,
+                "simple_review": {"policy": POLICY, "phase": "repair", "warnings": result["warnings"],
+                    "notes": ["Réapplication locale de la correction sauvegardée et contrôle technique, sans nouvel appel de génération."],
+                    "blockers": result["blockers"]}}
         did = release["request"]["document_artifact_id"]
         return {"status": "completed" if passed else "failed", "document_artifact_id": did,
             "document": _get(pid, did)["result"]["document"] if passed else None,
