@@ -1,13 +1,14 @@
 import json
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
+from zoneinfo import ZoneInfo
 
 from fastapi.encoders import jsonable_encoder
 
 from config import BQ_DATASET, BQ_PROJECT
 from core.digest.digest_profile_service import build_digest_profile
 from core.digest.profile_service import get_digest_recipients
-from core.digest.subject_preview_service import build_subject_selection
+from core.digest.subject_preview_service import PreviewUnavailable, build_subject_selection
 from core.digest.subject_sources import add_subject_source_names
 from utils.bigquery_utils import query_bq
 from utils.llm import run_llm
@@ -36,7 +37,9 @@ def list_subject_digests(start=None, limit=200, offset=0):
                JSON_VALUE(DOCUMENT_JSON, '$.profile.name') AS name,
                CAST(GENERATED_AT AS STRING) AS generated_at,
                CAST(PERIOD_START AS STRING) AS period_start,
-               CAST(DATE_SUB(PERIOD_END, INTERVAL 1 DAY) AS STRING) AS period_end
+               CAST(DATE_SUB(PERIOD_END, INTERVAL 1 DAY) AS STRING) AS period_end,
+               PERIOD_END < DATE_ADD(PERIOD_START, INTERVAL 7 DAY) AS is_provisional,
+               CAST(DATE_ADD(PERIOD_START, INTERVAL 6 DAY) AS STRING) AS week_end
         FROM `{TABLE}`
         WHERE (@start = '' OR PERIOD_START = SAFE_CAST(@start AS DATE))
         ORDER BY PERIOD_START DESC, name, user_id
@@ -49,6 +52,8 @@ def list_subject_digests(start=None, limit=200, offset=0):
 def list_subject_digest_status(pairs):
     if not pairs:
         return []
+    # This endpoint reports finished weekly Digests to generation screens.
+    # A partial Digest must not make those screens skip the weekly generation.
     return query_bq(sql=f"""
         SELECT DISTINCT t.ID AS id, t.USER_ID AS user_id,
                CAST(t.PERIOD_START AS STRING) AS period_start
@@ -56,6 +61,7 @@ def list_subject_digest_status(pairs):
         JOIN UNNEST(JSON_QUERY_ARRAY(PARSE_JSON(@pairs))) p
           ON t.USER_ID = JSON_VALUE(p, '$.user_id')
          AND t.PERIOD_START = SAFE_CAST(JSON_VALUE(p, '$.period_start') AS DATE)
+        WHERE t.PERIOD_END >= DATE_ADD(t.PERIOD_START, INTERVAL 7 DAY)
     """, params={"pairs": json.dumps(pairs)}) or []
 
 
@@ -91,21 +97,45 @@ def _executive_brief(selection):
     return brief.strip() if brief else cards[0]["development"] + " " + cards[0]["reason"]
 
 
-def generate_subject_digest(user_id, start, regenerate=False):
-    end = start + timedelta(days=7)
+def generate_subject_digest(user_id, start, regenerate=False, *, coverage_end=None):
+    """One current document per profile/week; coverage may grow, never shrink.
+
+    coverage_end is inclusive. Omitting it retains the weekly API contract.
+    Partial runs are internal to Monthly preparation and use completed Editorials.
+    PERIOD_END in storage remains exclusive, now the effective coverage boundary.
+    """
+    week_end = start + timedelta(days=6)
+    cutoff = coverage_end if coverage_end is not None else week_end
+    if coverage_end is not None:
+        if start.weekday() != 0 or not start <= cutoff <= week_end:
+            raise ValueError("La couverture doit être comprise dans une semaine commençant le lundi.")
+        if cutoff >= datetime.now(ZoneInfo("Europe/Paris")).date():
+            raise ValueError("Le complément ne peut couvrir que des journées terminées.")
+    end = cutoff + timedelta(days=1)
     digest_id = str(uuid5(NAMESPACE_URL, f"getcurator/subject-digest/{user_id}/{start}"))
     existing = read_subject_digest(digest_id)
-    if existing is not None and not regenerate:
-        return existing
+    if existing is not None:
+        existing_end = date.fromisoformat(existing.get("coverage_end") or existing["period_end"])
+        if existing_end > cutoff or (existing_end == cutoff and not regenerate):
+            return existing
+        if (coverage_end is None and existing_end < week_end
+                and week_end >= datetime.now(ZoneInfo("Europe/Paris")).date()):
+            raise PreviewUnavailable("Ce Digest est provisoire : la semaine doit être terminée avant sa génération complète.")
 
     profile = build_digest_profile(user_id)
-    selection = build_subject_selection(user_id, start, end)
+    selection = (build_subject_selection(user_id, start, end, require_complete=True)
+                 if coverage_end is not None or (existing or {}).get("is_provisional")
+                 else build_subject_selection(user_id, start, end))
     document = {
         **selection,
         "id": digest_id,
         "user_id": user_id,
         "period_start": start.isoformat(),
-        "period_end": (end - timedelta(days=1)).isoformat(),
+        "period_end": cutoff.isoformat(),
+        "coverage_end": cutoff.isoformat(),
+        "week_end": week_end.isoformat(),
+        "is_provisional": cutoff < week_end,
+        "selection_status": "completed",
         "profile": jsonable_encoder(profile),
         "executive_brief": _executive_brief(selection),
     }
@@ -117,8 +147,10 @@ def generate_subject_digest(user_id, start, regenerate=False):
         MERGE `{TABLE}` t
         USING (SELECT @id AS id) s
         ON t.ID = s.id AND t.PERIOD_START = DATE(@start)
-        WHEN MATCHED AND @regenerate THEN
-            UPDATE SET DOCUMENT_JSON = PARSE_JSON(@document), GENERATED_AT = CURRENT_TIMESTAMP()
+        WHEN MATCHED AND DATE(@end) >= t.PERIOD_END
+          AND (@regenerate OR DATE(@end) > t.PERIOD_END) THEN
+            UPDATE SET DOCUMENT_JSON = PARSE_JSON(@document),
+                       PERIOD_END = DATE(@end), GENERATED_AT = CURRENT_TIMESTAMP()
         WHEN NOT MATCHED THEN
             INSERT (ID, USER_ID, PERIOD_START, PERIOD_END, DOCUMENT_JSON, GENERATED_AT)
             VALUES (@id, @user_id, DATE(@start), DATE(@end),
