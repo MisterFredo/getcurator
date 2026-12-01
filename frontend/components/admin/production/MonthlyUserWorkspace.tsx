@@ -14,7 +14,9 @@ function recipientLabel(recipient: Recipient) {
   return `${recipient.name}${kind === "EXPERT" ? " · Expert" : ""}${recipient.company ? ` · ${recipient.company}` : ""}`;
 }
 type Coverage = { complete: boolean; covered_days: number; expected_days: number;
-  missing_days: string[]; digest_ids: string[]; period_start: string; period_end: string };
+  missing_days: string[]; digest_ids: string[]; period_start: string; period_end: string;
+  automatic_complement_days?: string[]; can_complete_automatically?: boolean;
+  boundary_digest_ids?: string[]; boundary_completion_error?: string };
 type CoverageResult = { current: Coverage; previous: Coverage; provisional: boolean; calendar_end: string };
 type MonthlyRow = { production_id: string; name: string; user_id: string; month: string;
   language: string; status: string; provisional: boolean; created_at: string };
@@ -76,6 +78,7 @@ export default function MonthlyUserWorkspace() {
   const [coverage, setCoverage] = useState<CoverageResult | null>(null);
   const [coverageLoading, setCoverageLoading] = useState(false);
   const [coverageError, setCoverageError] = useState("");
+  const [coverageRevision, setCoverageRevision] = useState(0);
   const [filterUser, setFilterUser] = useState("");
   const [filterMonth, setFilterMonth] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
@@ -118,7 +121,7 @@ export default function MonthlyUserWorkspace() {
       .catch(e => { if (active) setCoverageError(message(e)); })
       .finally(() => { if (active) setCoverageLoading(false); });
     return () => { active = false; };
-  }, [userId, month]);
+  }, [userId, month, coverageRevision]);
 
   useEffect(() => {
     let active = true;
@@ -195,6 +198,7 @@ export default function MonthlyUserWorkspace() {
       try { localStorage.removeItem(key); } catch { /* Optional local cache. */ }
       setSelected(null);
       await openMonthly(res.monthly.production_id);
+      setCoverageRevision(value => value + 1);
       setReload(value => value + 1); setNewVersion(false);
     } catch (e) { setError(message(e)); }
     finally { setBusy(false); actionLock.current = false; }
@@ -214,8 +218,10 @@ export default function MonthlyUserWorkspace() {
   }
 
   const recipientOptions = recipients.filter(r => `${r.name} ${r.company || ""} ${r.profile_type || ""}`.toLowerCase().includes(search.toLowerCase()));
-  const canStart = Boolean(userId && month && coverage && coverage.current.digest_ids.length
-    && (coverage.current.complete || allowIncomplete) && !coverageLoading && !controlsBusy);
+  const canStart = Boolean(userId && month && coverage
+    && (coverage.current.digest_ids.length || coverage.current.can_complete_automatically)
+    && (coverage.current.complete || coverage.current.can_complete_automatically || allowIncomplete)
+    && !coverageLoading && !controlsBusy);
 
   return <div className="mx-auto max-w-[1600px] space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -244,7 +250,11 @@ export default function MonthlyUserWorkspace() {
         <p><strong>{coverage.current.period_start} → {coverage.current.period_end}</strong> · {coverage.current.digest_ids.length} Digests · {coverage.current.covered_days}/{coverage.current.expected_days} jours couverts par leurs périodes.</p>
         <p>Mois précédent : {coverage.previous.digest_ids.length} Digests · {coverage.previous.covered_days}/{coverage.previous.expected_days} jours couverts. Le Monthly non provisoire du mois précédent sera utilisé en priorité s’il est disponible et admissible comme référence.</p>
         {coverage.provisional && <p>Le mois est en cours : la période s’arrête à la dernière journée terminée et le rapport sera provisoire.</p>}
-        {!coverage.current.complete && <>
+        {!!coverage.current.automatic_complement_days?.length && <p className="text-emerald-800">
+          Complément automatique de fin de mois : {coverage.current.automatic_complement_days.join(", ")}.
+          Un Digest provisoire sera préparé si les Éditos nécessaires sont terminés, puis figé dans le corpus du Monthly.
+        </p>}
+        {!coverage.current.complete && !coverage.current.can_complete_automatically && <>
           <p className="text-amber-800">Des périodes ne sont pas couvertes. <Link href="/admin/digest" className="underline">Compléter les Digests</Link></p>
           <label className="flex gap-2"><input type="checkbox" checked={allowIncomplete} onChange={e => setAllowIncomplete(e.target.checked)} />Générer une version provisoire en conservant cette limite visible.</label>
           <details><summary className="cursor-pointer">Jours non couverts</summary><p>{coverage.current.missing_days.join(", ")}</p></details>
@@ -306,6 +316,12 @@ export default function MonthlyUserWorkspace() {
           {selected.review_progress.started_at && selected.review_progress.finished_at && <p>Durée observée de la relecture : {Math.max(0, Math.round((Date.parse(selected.review_progress.finished_at) - Date.parse(selected.review_progress.started_at)) / 1000))} s.</p>}
         </div>}
         <p className="text-sm">Période : {selected.monthly.period_start} → {selected.monthly.period_end} · {selected.language.toUpperCase()} · {selected.document_attempts} versions du document.</p>
+        {!!selected.monthly.current_coverage.boundary_digest_ids?.length && <p className="text-sm text-slate-600">
+          Le corpus inclut un complément Digest de fin de mois. Sa copie est figée : la génération hebdomadaire ultérieure ne modifiera pas ce Monthly.
+        </p>}
+        {selected.monthly.previous_coverage.boundary_completion_error && <p className="text-sm text-amber-900">
+          Le complément du mois précédent n’a pas pu être préparé : {selected.monthly.previous_coverage.boundary_completion_error}. La comparaison conserve une couverture partielle.
+        </p>}
         <p className="text-sm">Référence : {selected.monthly.comparison_mode === "MONTHLY_REPORT" ? `Monthly de ${selected.monthly.previous_month}`
           : selected.monthly.comparison_mode === "DIGESTS" ? `Digests de ${selected.monthly.previous_month} (pas de Monthly précédent)` : "Premier point de référence, aucune matière comparative disponible"}.</p>
         {selected.monthly.reference_production_id && <button className="text-sm underline" disabled={controlsBusy} onClick={() => void openMonthly(selected.monthly.reference_production_id!)}>Ouvrir le Monthly de référence</button>}
