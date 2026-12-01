@@ -75,10 +75,14 @@ def digest_coverage(user_id, start, end):
             cursor += timedelta(days=1)
     expected = [(start + timedelta(days=i)).isoformat() for i in range((end-start).days+1)]
     missing = [d for d in expected if d not in covered]
+    boundary_start = end - timedelta(days=end.weekday())
+    automatic_days = [day for day in missing if date.fromisoformat(day) >= boundary_start] if end.weekday() != 6 else []
     return {"digest_ids": list(dict.fromkeys(str(r["id"]) for r in rows)),
             "period_start": start.isoformat(), "period_end": end.isoformat(),
             "missing_days": missing, "complete": not missing,
             "covered_days": len(covered), "expected_days": len(expected),
+            "automatic_complement_days": automatic_days,
+            "can_complete_automatically": bool(missing) and len(automatic_days) == len(missing),
             "coverage_basis": "Digest publication intervals; does not certify completeness of upstream Editorials or source collection."}
 
 
@@ -87,6 +91,28 @@ def coverage(user_id, month):
     return {"current": digest_coverage(user_id, start, end),
             "previous": digest_coverage(user_id, previous_start, previous_end),
             "calendar_end": calendar_end.isoformat(), "provisional": end < calendar_end}
+
+
+def _complete_boundary_digest(user_id, start, end):
+    """Prepare only the incomplete last calendar week, not historical gaps.
+
+    Called from the explicit Monthly preparation POST, never from coverage GETs.
+    A Sunday endpoint already corresponds to a complete weekly Digest.
+    """
+    current = digest_coverage(user_id, start, end)
+    if end.weekday() == 6:
+        return current
+    week_start = end - timedelta(days=end.weekday())
+    missing = [day for day in current["missing_days"]
+               if max(start, week_start) <= date.fromisoformat(day) <= end]
+    if not missing:
+        return current
+    from core.digest.subject_production_service import generate_subject_digest
+
+    document = generate_subject_digest(user_id, week_start, coverage_end=end)
+    current = digest_coverage(user_id, start, end)
+    current["boundary_digest_ids"] = [document["id"]]
+    return current
 
 
 def _profile(user_id):
@@ -155,7 +181,7 @@ def prepare(payload):
             return existing
     account, profile = _profile(user_id)
     start, end, calendar_end, previous_start, previous_end = periods(payload.month)
-    current = digest_coverage(user_id, start, end)
+    current = _complete_boundary_digest(user_id, start, end)
     previous = digest_coverage(user_id, previous_start, previous_end)
     if not current["digest_ids"]:
         raise ValueError("Aucun Digest V2 enregistré pour cet utilisateur et cette période.")
@@ -191,11 +217,20 @@ def prepare(payload):
             snapshots.append(_snapshot(f"monthly-reference:{reference_id}:{reference_document_id}", 1, reference_payload))
             previous = previous_production["corpus"]["request"]["monthly_user"]["current_coverage"]
             comparison = "MONTHLY_REPORT"
-    if comparison == "NONE" and previous["digest_ids"]:
-        previous_snapshots, _ = _read_period(previous["digest_ids"], previous_start, previous_end, "PREVIOUS", cache)
-        snapshots.extend(previous_snapshots)
-        if previous_snapshots:
-            comparison = "DIGESTS"
+    if comparison == "NONE":
+        if previous["digest_ids"]:
+            from core.digest.subject_preview_service import PreviewUnavailable
+            try:
+                previous = _complete_boundary_digest(user_id, previous_start, previous_end)
+            except PreviewUnavailable as exc:
+                # The prior month remains explicitly partial; lack of prior
+                # Editorials must not prevent a usable current-month report.
+                previous["boundary_completion_error"] = str(exc)
+        if previous["digest_ids"]:
+            previous_snapshots, _ = _read_period(previous["digest_ids"], previous_start, previous_end, "PREVIOUS", cache)
+            snapshots.extend(previous_snapshots)
+            if previous_snapshots:
+                comparison = "DIGESTS"
 
     name = str(account.get("DISPLAY_NAME") or account.get("NAME") or user_id)
     audience_type = "EXPERT" if str(account.get("PROFILE_TYPE") or "").upper() == "EXPERT" else "USER"
