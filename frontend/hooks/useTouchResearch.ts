@@ -438,7 +438,7 @@ export function useTouchResearch():
                 const decision = decisions.get(candidate.content_id);
                 return decision !== undefined
                   && decision.relevance !== "OUT_OF_SCOPE"
-                  && decision.relevance_score >= 80
+                  && decision.relevance_score >= 70
                   && !dismissed.has(candidate.content_id);
               })
               .map(candidate => candidate.content_id);
