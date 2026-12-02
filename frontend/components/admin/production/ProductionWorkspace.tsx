@@ -159,6 +159,11 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
     try {
       const [saved, items] = await Promise.all([readProduction(id), browseArtifacts(id)]);
       if (token !== selection.current) return;
+      const request = saved.corpus.request as typeof saved.corpus.request & { monthly_user?: unknown };
+      if (window.location.pathname.startsWith("/admin/survey") && request.monthly_user) {
+        window.location.replace(`/admin/monthly?monthly=${encodeURIComponent(id)}`);
+        return;
+      }
       setProduction(saved); setHistory(items); setHistoryOffset(items.length); setMoreHistory(items.length === 100);
       const url = new URL(window.location.href); url.searchParams.set("production", id);
       window.history.replaceState(null, "", url.toString());
@@ -199,7 +204,7 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
       setLoading(false);
       const id = new URLSearchParams(window.location.search).get("production");
       if (id && mode === "list") await openProduction(id);
-      if (id && mode === "create") window.location.replace(`/admin/production/reports?production=${encodeURIComponent(id)}`);
+      if (id && mode === "create") window.location.replace(`/admin/survey/documents/reports?production=${encodeURIComponent(id)}`);
     }
     void init();
     return () => { alive = false; selection.current += 1; };
@@ -264,7 +269,7 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
       target_audience: audience.trim(), output_language: language,
       output_format: "AUTONOMOUS_REPORT", target_page_count: pages,
     });
-    window.location.assign(`/admin/production/reports?production=${encodeURIComponent(res.production.production_id)}`);
+    window.location.assign(`/admin/survey/documents/reports?production=${encodeURIComponent(res.production.production_id)}`);
   }
   async function loadDigests(append = false) {
     setDigestError("");
@@ -371,15 +376,18 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
 
   return <div className="mx-auto max-w-[1600px] space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h1 className="text-2xl font-semibold">{mode === "create" ? "Nouvelle production" : "Productions enregistrées"}</h1>
-        <p className="mt-2 text-sm text-slate-500">Rapports Touch, bilans Corpo et Digests V2 → plan relu → rapport autonome.</p></div>
+      <div><h1 className="text-2xl font-semibold">{mode === "create" ? "Nouvelle analyse de documents" : "Analyses de documents enregistrées"}</h1>
+        <p className="mt-2 text-sm text-slate-500">Survey · Approfondir une question à partir de rapports de recherche, de bilans d’acteurs et de Digests. Définissez l’objectif, sélectionnez les documents et validez le plan.</p></div>
       <div className="flex flex-wrap gap-2">
-        <Link className={BUTTON} href="/admin/production/monthly" onClick={event => {
+        <Link className={BUTTON} href="/admin/survey" onClick={event => {
           if (editorDirty.current && !window.confirm("Quitter le plan sans enregistrer ces modifications ?")) event.preventDefault();
-        }}>Monthly Users</Link>
+        }}>Survey</Link>
+        <Link className={BUTTON} href="/admin/monthly" onClick={event => {
+          if (editorDirty.current && !window.confirm("Quitter le plan sans enregistrer ces modifications ?")) event.preventDefault();
+        }}>Monthly</Link>
         <Link className={BUTTON} onClick={event => {
           if (editorDirty.current && !window.confirm("Quitter le plan sans enregistrer ces modifications ?")) event.preventDefault();
-        }} href={mode === "create" ? "/admin/production/reports" : "/admin/production"}>{mode === "create" ? "Voir les productions" : "Nouvelle production"}</Link>
+        }} href={mode === "create" ? "/admin/survey/documents/reports" : "/admin/survey/documents"}>{mode === "create" ? "Voir les analyses" : "Nouvelle analyse de documents"}</Link>
         {mode === "list" && <button className={BUTTON} disabled={busy} onClick={() => void act(refreshList)}>Actualiser la liste</button>}
       </div>
     </header>
@@ -388,7 +396,7 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
     {loading ? <p>Chargement…</p> : <div className={mode === "create" ? "max-w-3xl" : "grid items-start gap-6 xl:grid-cols-[330px_minmax(0,1fr)]"}>
       <aside className="min-w-0 space-y-5">
         {mode === "create" && <details className={PANEL} open>
-          <summary className="cursor-pointer font-semibold">Nouvelle production</summary>
+          <summary className="cursor-pointer font-semibold">Nouvelle analyse de documents</summary>
           <label className="block text-sm">Titre<input className={INPUT} value={title} maxLength={250} onChange={e => setTitle(e.target.value)} /></label>
           <label className="block text-sm">Objectif<textarea className={INPUT} rows={3} value={objective} maxLength={5000} onChange={e => setObjective(e.target.value)} /></label>
           <label className="block text-sm">Public<input className={INPUT} value={audience} maxLength={2000} onChange={e => setAudience(e.target.value)} /></label>
@@ -399,7 +407,7 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
             </select></label>
           </div>
           <p className="text-xs text-slate-500">Format disponible : rapport autonome GetCurator. Le format avec speaker sera intégré ultérieurement.</p>
-          <div className="border-t pt-3"><h3 className="mb-2 text-sm font-medium">Rapports Touch · {selected.length}</h3>
+          <div className="border-t pt-3"><h3 className="mb-2 text-sm font-medium">Rapports de recherche · {selected.length}</h3>
             <input className={INPUT} placeholder="Filtrer les rapports chargés" value={reportSearch} onChange={e => setReportSearch(e.target.value)} />
             <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
               {reports.filter(r => (r.subject || "").toLocaleLowerCase().includes(reportSearch.toLocaleLowerCase())).map(r => <label key={r.report_id} className="flex gap-2 rounded border p-3 text-sm">
@@ -467,12 +475,12 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
             </details>}
           </div>
           <p className="text-xs text-slate-600">{sourceCount} / 20 rapports sources</p>
-          <button className={`${PRIMARY} w-full`} disabled={busy || !title.trim() || !sourceCount} onClick={() => void act(create)}>Créer la production</button>
+          <button className={`${PRIMARY} w-full`} disabled={busy || !title.trim() || !sourceCount} onClick={() => void act(create)}>Créer l’analyse</button>
         </details>}
         {mode === "list" && <section className={PANEL}>
-          <h2 className="font-semibold">Productions enregistrées</h2>
-          <input className={INPUT} value={productionSearch} onChange={e => setProductionSearch(e.target.value)} placeholder="Filtrer les productions chargées" />
-          {!productions.length && <p className="text-sm text-slate-500">Aucune production enregistrée.</p>}
+          <h2 className="font-semibold">Analyses de documents enregistrées</h2>
+          <input className={INPUT} value={productionSearch} onChange={e => setProductionSearch(e.target.value)} placeholder="Filtrer les analyses chargées" />
+          {!productions.length && <p className="text-sm text-slate-500">Aucune analyse enregistrée.</p>}
           {productions.filter(p => p.title.toLocaleLowerCase().includes(productionSearch.toLocaleLowerCase())).map(p => <button key={p.production_id} disabled={busy}
             onClick={() => void openProduction(p.production_id)} className={`w-full rounded-lg border p-3 text-left ${production?.production_id === p.production_id ? "border-emerald-500 bg-emerald-50" : "bg-white"}`}>
             <span className="block text-sm font-medium">{p.title}</span>
@@ -483,11 +491,11 @@ export default function ProductionWorkspace({ mode }: { mode: "create" | "list" 
             const rows = await browseProductions(productionOffset);
             setProductions(current => [...current, ...rows.filter(r => !current.some(c => c.production_id === r.production_id))]);
             setProductionOffset(productionOffset + rows.length); setMoreProductions(rows.length === 100);
-          })}>Charger plus de productions</button>}
+          })}>Charger plus d’analyses</button>}
         </section>}
       </aside>
       {mode === "list" && <main className="min-w-0 space-y-5">
-        {!production ? <div className={PANEL}>Créez une production ou ouvrez une production enregistrée.</div> : <>
+        {!production ? <div className={PANEL}>Créez une analyse ou ouvrez un rapport enregistré.</div> : <>
           <section className={PANEL}>
             <h2 className="text-xl font-semibold">{production.title}</h2>
             <p className="text-sm text-slate-600">{production.corpus.request.objective || "Aucun objectif complémentaire."}</p>
