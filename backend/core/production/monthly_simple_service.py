@@ -24,7 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
-METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v3"
+METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v4"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -208,7 +208,13 @@ def _rows(pid):
 
 
 def _get(pid, aid):
-    return repo.get_artifact(pid, aid)
+    item = repo.get_artifact(pid, aid)
+    # Local ready artifacts historically have row status completed even when
+    # their stored validation result failed. Never treat those as valid repairs.
+    if (item and (item.get("request") or {}).get("kind") == REPAIR_KIND
+            and (item.get("result") or {}).get("status") == "validation_failed"):
+        item = {**item, "status": "validation_failed"}
+    return item
 
 
 def _latest_document(pid):
@@ -320,6 +326,7 @@ def apply_edits(document, issues, raw):
         raise ValueError("Une remarque résolue doit correspondre à un passage modifié.")
     candidate = copy.deepcopy(document)
     removals = []
+    unchanged = set()
     for edit in parsed["edits"]:
         pointer, text = edit["location"], edit["text"]
         parts = pointer.split("/")
@@ -336,12 +343,16 @@ def apply_edits(document, issues, raw):
                 if any(not metric[field].strip() for field in ("display_value", "label")):
                     raise ValueError("Libellé et affichage de métrique non vides requis.")
                 if metric == old:
-                    raise ValueError("La correction ne modifie pas la métrique signalée.")
+                    unchanged.add(pointer)
+                    continue
                 candidate["pages"][index]["metrics"][offset] = metric
             continue
         old = _locations(document)[pointer]
         if not isinstance(text, str) or not text.strip() or old.strip() == text.strip():
-            raise ValueError("Chaque remplacement doit changer un texte et rester non vide.")
+            # Keep the original field and its unresolved review issue. An empty
+            # proposal is not permission to delete narrative or waive a blocker.
+            unchanged.add(pointer)
+            continue
         if len(parts) == 5:
             candidate["pages"][index][field][int(parts[4])] = text
         else:
@@ -350,6 +361,7 @@ def apply_edits(document, issues, raw):
         del candidate["pages"][i]["metrics"][j]
         if not candidate["pages"][i]["metrics"] and candidate["pages"][i]["layout"] == "METRICS":
             candidate["pages"][i]["layout"] = "ANALYSIS"
+    resolved = [i for i in resolved if issues[i]["location"] not in unchanged]
     return candidate, resolved
 
 
@@ -527,7 +539,7 @@ def _recover_saved_repair(pid, repair):
          "saved_response_artifact_id": repair["artifact_id"], "saved_text_sha256": _hash(text)},
         parent_id=parent["artifact_id"], ready_result=recovered)
     state.remember(saved)
-    return saved
+    return {**saved, "status": recovered["status"]}
 
 
 def _release(pid, root, review, repair):
@@ -545,6 +557,9 @@ def _release(pid, root, review, repair):
         resolved = repair["result"]["resolved_issues"]
     elif repair:
         notes.append("La passe de correction n’a pas abouti ; le document antérieur est conservé.")
+        repair_error = ((repair.get("result") or {}).get("error") or {}).get("message")
+        if repair_error:
+            notes.append("Erreur de correction : " + str(repair_error))
     remaining = [issue for i, issue in enumerate(assessment["issues"]) if i not in resolved]
     blockers = [issue for issue in remaining if issue["severity"] == "BLOCKING" or issue["code"] == "NUMBER"]
     warnings = [issue for issue in remaining if issue["severity"] == "WARNING" and issue["code"] != "NUMBER"]
