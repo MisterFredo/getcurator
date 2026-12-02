@@ -227,7 +227,7 @@ export default function MonthlyUserWorkspace() {
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-3xl font-semibold">Monthly Reports</h1>
         <p className="mt-2 text-slate-500">Bilans métier pour les utilisateurs et analyses sectorielles pour les experts, avec comparaison au mois précédent lorsque les preuves le permettent.</p></div>
-      <Link className={BUTTON} href="/admin/production">Autres productions</Link>
+      <Link className={BUTTON} href="/admin/survey">Ouvrir Survey</Link>
     </header>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</p>}
     <section className={PANEL}>
