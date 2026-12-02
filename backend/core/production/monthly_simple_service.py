@@ -24,7 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
-METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v2"
+METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v3"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -482,9 +482,12 @@ def _release_id(pid, root, repair):
 
 
 def _can_recover_saved_repair(repair):
-    if not repair or repair["status"] != "validation_failed":
+    if not repair or repair["status"] not in {"validation_failed", "completed"}:
         return False
     if (repair.get("request") or {}).get("kind") != REPAIR_KIND:
+        return False
+    if repair["status"] == "completed" and isinstance(
+            (repair.get("result") or {}).get("resolved_issues"), list):
         return False
     if repair["request"].get("saved_repair_revalidation") == METRIC_REPAIR_REVISION:
         return False
@@ -535,7 +538,9 @@ def _release(pid, root, review, repair):
     notes = []
     if review["status"] != "completed":
         notes.append("Relecture globale indisponible : présentation non vérifiée éditorialement.")
-    if repair and repair["status"] == "completed":
+    repair_applied = bool(repair and repair["status"] == "completed"
+        and isinstance((repair.get("result") or {}).get("resolved_issues"), list))
+    if repair_applied:
         document = repair["result"]["document"]
         resolved = repair["result"]["resolved_issues"]
     elif repair:
@@ -556,13 +561,13 @@ def _release(pid, root, review, repair):
     except (ValueError, KeyError, TypeError, IndexError) as exc:
         technical = str(exc)
     request = {"kind": RELEASE_KIND, "policy": POLICY, "document_artifact_id":
-        repair["artifact_id"] if repair and repair["status"] == "completed" else root["artifact_id"],
+        repair["artifact_id"] if repair_applied else root["artifact_id"],
         "review_artifact_id": review["artifact_id"], "repair_artifact_id": repair["artifact_id"] if repair else None}
     result = {"status": "completed", "policy": POLICY, "warnings": warnings, "notes": notes,
         "blockers": blockers, "technical_error": technical, "corrected_issues": resolved,
         "review": {"passed": not blockers and not technical, "issues": blockers},
         "review_completed": review["status"] == "completed", "repair_attempted": repair is not None,
-        "repair_applied": bool(repair and repair["status"] == "completed")}
+        "repair_applied": repair_applied}
     saved, _ = repo.reserve_artifact(pid, _release_id(pid, root, repair), "REVIEW",
         corpus.corpus_sha256, request, parent_id=request["document_artifact_id"], ready_result=result)
     state.remember(saved)
@@ -626,6 +631,12 @@ def detail(pid):
     if review and review["stage"] == "REVIEW_BATCH":
         from core.production.monthly_parallel_review import progress
         review_progress = progress(review)
+    if _can_recover_saved_repair(repair):
+        return {"status": "revalidating", "document": None, "document_artifact_id": None,
+            "error": None, "review_progress": review_progress,
+            "simple_review": {"policy": POLICY, "phase": "repair", "warnings": [],
+                "notes": ["Réapplication locale de la correction sauvegardée ; aucun nouvel appel de rédaction."],
+                "blockers": []}}
     release = _get(pid, _release_id(pid, root, repair))
     if release:
         result = release["result"]
@@ -642,6 +653,15 @@ def detail(pid):
             "error": None if passed else {"message": result["technical_error"] or "Erreur factuelle majeure ou chiffre sans contexte à corriger.", "issues": result["blockers"]},
             "review_progress": review_progress,
             "simple_review": {**result, "phase": "released" if passed else "blocked"}}
+    rows = _rows(pid)
+    latest = _get(pid, rows[0]["artifact_id"]) if rows else None
+    if (latest and latest["status"] == "failed"
+            and (latest.get("request") or {}).get("kind") == "pipeline_error"):
+        return {"status": "failed", "document": None, "document_artifact_id": None,
+            "error": (latest.get("result") or {}).get("error"),
+            "review_progress": review_progress,
+            "simple_review": {"policy": POLICY, "phase": "blocked", "warnings": [],
+                "notes": ["Finalisation interrompue ; document et diagnostic conservés."], "blockers": []}}
     phase = repair or review
     status = "correcting" if repair else "reviewing"
     if phase and phase["status"] in {"STARTING", "SUBMISSION_UNKNOWN"}:
