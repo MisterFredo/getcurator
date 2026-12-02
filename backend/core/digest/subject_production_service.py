@@ -97,7 +97,17 @@ def _executive_brief(selection):
     return brief.strip() if brief else cards[0]["development"] + " " + cards[0]["reason"]
 
 
-def generate_subject_digest(user_id, start, regenerate=False, *, coverage_end=None):
+def generate_subject_digest(user_id, start, regenerate=False, *, coverage_end=None, require_complete=False):
+    from core.automation.store import Busy, Lease
+    try:
+        with Lease(f"digest-generation/{user_id}/{start}"):
+            return _generate_subject_digest(user_id, start, regenerate, coverage_end=coverage_end,
+                                            require_complete=require_complete)
+    except Busy as exc:
+        raise PreviewUnavailable("Ce Digest est déjà en cours de génération ; reprendre son suivi.") from exc
+
+
+def _generate_subject_digest(user_id, start, regenerate=False, *, coverage_end=None, require_complete=False):
     """One current document per profile/week; coverage may grow, never shrink.
 
     coverage_end is inclusive. Omitting it retains the weekly API contract.
@@ -124,7 +134,7 @@ def generate_subject_digest(user_id, start, regenerate=False, *, coverage_end=No
 
     profile = build_digest_profile(user_id)
     selection = (build_subject_selection(user_id, start, end, require_complete=True)
-                 if coverage_end is not None or (existing or {}).get("is_provisional")
+                 if require_complete or coverage_end is not None or (existing or {}).get("is_provisional")
                  else build_subject_selection(user_id, start, end))
     document = {
         **selection,
