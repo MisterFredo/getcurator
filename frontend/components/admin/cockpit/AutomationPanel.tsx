@@ -38,12 +38,12 @@ export default function AutomationPanel() {
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const result = await api.get("/cockpit/automation/jobs?limit=100");
+        const result = await api.get("/automation/jobs?limit=100");
         if (!active) return;
         setRows(result.jobs ?? []);
         setHeartbeat(result.scheduler?.at ?? null);
         if (selectedId) {
-          const detail = await api.get(`/cockpit/automation/jobs/${encodeURIComponent(selectedId)}`);
+          const detail = await api.get(`/automation/jobs/${encodeURIComponent(selectedId)}`);
           if (active) setSelected(detail.job);
         }
         if (active) setError("");
@@ -59,8 +59,8 @@ export default function AutomationPanel() {
     actionLock.current = true; setBusy(true); setError(""); setNotice("");
     try {
       const result = resume
-        ? await api.post(`/cockpit/automation/jobs/${encodeURIComponent(selectedId)}/resume`, {})
-        : await api.post("/cockpit/automation/jobs", { kind, ...(period.trim() ? { period: period.trim() } : {}) });
+        ? await api.post(`/automation/jobs/${encodeURIComponent(selectedId)}/resume`, {})
+        : await api.post("/automation/jobs", { kind, ...(period.trim() ? { period: period.trim() } : {}) });
       setSelectedId(result.job.id); setSelected(null); setNotice(result.message || "Traitement enregistré.");
       setReload(value => value + 1);
     } catch (e) { setError(message(e)); }
