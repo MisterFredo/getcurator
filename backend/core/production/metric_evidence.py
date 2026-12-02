@@ -153,6 +153,52 @@ def _omit_derived_enumeration(page, metric, source, normalizations):
             "reason": "Comptage dérivé non chiffré par la citation : KPI et cardinalité retirés ; liste et preuves conservées pour relecture."})
     return True
 
+def _structured_currency_witness(document, page, source, content, metric, display_matches):
+    """Bind only a unique same-content amount with matching measure/actor/currency."""
+    if not content or not display_matches:
+        return None
+    aliases = {"fines": "fine", "amendes": "fine", "amende": "fine"}
+    def terms(text):
+        return {aliases.get(t, t) for t in _tokens(text)}
+    label = terms(metric.label)
+    matches = []
+    currencies = {"€": ("€", "eur"), "$": ("$", "usd"), "£": ("£", "gbp")}
+    for index, quote in enumerate(content[1].get("chiffres") or []):
+        parsed = _row(quote)
+        if not parsed:
+            continue
+        parts, value = parsed
+        currency = currencies.get(parts[2])
+        measure = terms(parts[0]) - {"total", "estimated", "reported", "amount", "value"}
+        actor = terms(parts[3])
+        if (not currency or not any(c in metric.display_value.casefold() for c in currency)
+                or not measure or not measure <= label
+                or not actor or actor & {"none", "aucun", "unknown"}
+                or not actor <= label
+                or not display_matches(float(value), metric.display_value)):
+            continue
+        matches.append((index, quote, value))
+    if len(matches) != 1:
+        return None
+    index, quote, value = matches[0]
+    pointer = f"/contents/{content[0]}/chiffres/{index}"
+    existing = next((s for s in document.sources
+        if s.report_id == source.report_id and s.report_version == source.report_version
+        and s.content_id == source.content_id and s.json_pointer == pointer and s.quote == quote), None)
+    if existing is None:
+        used = {s.id for s in document.sources}
+        suffix = 1
+        while f"KPI{suffix}" in used:
+            suffix += 1
+        existing = source.model_copy(update={"id": f"KPI{suffix}", "json_pointer": pointer, "quote": quote})
+        document.sources.append(existing)
+    if existing.id not in page.source_ids:
+        page.source_ids.append(existing.id)
+    metric.source_id = existing.id
+    metric.value = float(value)
+    return existing
+
+
 def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *, display_matches=None):
     sources = {source.id: source for source in document.sources}
     reports = {(report.report_id, report.version_number): report.payload for report in corpus.reports}
@@ -181,6 +227,18 @@ def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *,
                         "metric_label": metric.label, "source_id": source.id,
                         "before": before, "after": metric.value, "json_pointer": source.json_pointer,
                         "reason": "L’affichage concorde avec le coefficient du champ chiffré cité intégralement."})
+            if content and Decimal(str(metric.value)) not in numbers(source.quote):
+                before = metric.value
+                bound = _structured_currency_witness(document, page, source, content, metric, display_matches)
+                if bound is not None:
+                    sources[bound.id] = bound
+                    if normalizations is not None:
+                        normalizations.append({"kind": "STRUCTURED_CURRENCY_WITNESS_BOUND",
+                            "page_id": page.page_id, "old_source_id": source.id,
+                            "source_id": bound.id, "before": before, "after": metric.value,
+                            "json_pointer": bound.json_pointer,
+                            "reason": "Ligne unique du même contenu : indicateur, acteur, devise et affichage concordants ; contexte soumis à relecture."})
+                    source = bound
             value = Decimal(str(metric.value))
             if value in numbers(source.quote):
                 # Presence only. This does not establish that label, context,
