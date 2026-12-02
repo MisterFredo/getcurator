@@ -108,32 +108,24 @@ def resume_media(id_job:str,background_tasks:BackgroundTasks):
     return result
 # Corpo uses the existing company launch endpoint and persisted mention-job UI.
 
-
-@router.get("/operations/library-post-backlog/status")
+@router.get('/operations/library-post-backlog/status')
 def library_post_backlog_status():
     from core.company import library_post_backlog
-
     return library_post_backlog.status()
-
-
-@router.post("/operations/library-post-backlog/start")
-def start_library_post_backlog(background_tasks: BackgroundTasks):
+@router.post('/operations/library-post-backlog/start')
+def start_library_post_backlog(background_tasks:BackgroundTasks):
     from core.company import library_post_backlog
-
-    job = library_post_backlog.launch()
-    background_tasks.add_task(library_post_backlog.run, job["id_job"])
+    job=library_post_backlog.launch()
+    background_tasks.add_task(library_post_backlog.run,job['id_job'])
     return job
-
-
-@router.get("/operations/library-post-requalification/status")
+@router.get('/operations/library-post-requalification/status')
 def library_post_requalification_status():
     from core.company import library_post_requalify_job
-
     return library_post_requalify_job.status()
-
-
-@router.post("/operations/library-post-requalification/start")
-def start_library_post_requalification(background_tasks: BackgroundTasks):
+@router.post('/operations/library-post-requalification/start')
+def start_library_post_requalification(background_tasks:BackgroundTasks):
     from core.company import library_post_requalify_job
-
     return library_post_requalify_job.launch(background_tasks)
+
+from api.cockpit.automation import router as automation_router
+router.include_router(automation_router)
