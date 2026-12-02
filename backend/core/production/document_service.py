@@ -221,6 +221,13 @@ def small_cardinals_in_quote(quote):
         if value is None:
             continue
 
+        # "Targeted first at shoppers" describes initial targeting, not rank 1.
+        # Keep actual ordinals ("first market", "ranked first") checked.
+        if (word == "first"
+                and re.search(r"\btarget(?:ed|ing)?\s+$", text[:match.start()])
+                and re.match(r"\s+at\b", text[match.end():])):
+            continue
+
         # References to previously mentioned items, not numerical observations.
         if word == "deux" and re.search(
             r"\b(?:tous|toutes)(?:\s+les)?\s*$",
