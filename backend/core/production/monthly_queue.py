@@ -1,4 +1,4 @@
-"""Bounded report workers; API/background-request threads never wait in line."""
+"""Bounded API workers; durable artifacts can also be advanced by the scheduler."""
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +26,8 @@ def enqueue(production_id, response_id=None):
 
 def _work(production_id):
     from core.production.monthly_service import _run_background
+    from core.automation.store import Busy
+    pause = threading.Event()
     with _GUARD:
         _RUNNING.add(production_id)
     while True:
@@ -34,6 +36,14 @@ def _work(production_id):
             response_id = values.pop(0) if values else None
         try:
             _run_background(production_id, response_id)
+        except Busy:
+            # Waiting occupies a worker, never an HTTP request thread. The
+            # cross-process slots also protect against a concurrent cron.
+            if response_id:
+                with _GUARD:
+                    _RECOVERIES.setdefault(production_id, []).insert(0, response_id)
+            pause.wait(3)
+            continue
         except Exception:
             logger.exception("Monthly worker interrupted; durable workflow can resume: %s", production_id)
         with _GUARD:
