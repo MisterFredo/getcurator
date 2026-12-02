@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261201-monthly-pagination-v14"
+NUMERIC_VALIDATOR_REVISION = "20261202-structured-number-bindings-v15"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -565,7 +565,8 @@ def validate_against_corpus(document, corpus, normalizations=None):
 
     if monthly:
         from core.production.metric_evidence import normalize_monthly_metrics
-        normalize_monthly_metrics(document, corpus, numbers_in_quote, normalizations)
+        normalize_monthly_metrics(document, corpus, numbers_in_quote, normalizations,
+                                  display_matches=metric_display_matches)
         sources = {source.id: source for source in document.sources}
     number_issues = []
     for page in document.pages:
