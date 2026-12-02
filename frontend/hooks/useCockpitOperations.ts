@@ -30,7 +30,7 @@ export function useCockpitOperations() {
       if (retired) throw new Error(retired);
 
       if (operation === "generate-all-digests" || operation === "generate-profile-digests-v2") {
-        const result = await api.post("/cockpit/automation/jobs", { kind: "digests" });
+        const result = await api.post("/automation/jobs", { kind: "digests" });
         setSuccess(result.message || "Lot Digest enregistré côté serveur. Suivi dans Production & planning.");
         return result;
       }
