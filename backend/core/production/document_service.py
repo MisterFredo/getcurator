@@ -470,7 +470,9 @@ def document_from_saved_text(text, corpus, citation_mode=None, catalog_sha256=No
 
 
 def validate_against_corpus(document, corpus, normalizations=None):
-    monthly = corpus.request.monthly_user
+    # Touch presentations supply a lightweight corpus with reports only.
+    # Monthly metadata is optional for this shared evidence validator.
+    monthly = getattr(getattr(corpus, "request", None), "monthly_user", None)
     if monthly:
         # Identity and inclusive calendar bounds are deterministic metadata,
         # not facts for the model to infer from publication dates.
