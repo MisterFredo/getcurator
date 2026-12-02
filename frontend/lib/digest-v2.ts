@@ -66,7 +66,7 @@ async function generateProfileDigestsV2(
   const result: DigestBatchResult = {
     processed_count: 0, generated_count: 0, skipped_count: 0, failed_count: 0, errors: [],
   };
-  for (const recipient of recipients.values()) {
+  for (const recipient of Array.from(recipients.values())) {
     result.processed_count += 1;
     onProgress?.(result.processed_count + "/" + recipients.size + " · " + recipient.name);
     if (existing.has(recipient.id)) {
