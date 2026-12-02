@@ -29,14 +29,21 @@ def get_source(source_id):
 
 def _path(source):return 'media-linkedin/jobs/'+hashlib.sha256((BASE+source).encode()).hexdigest()+'.json'
 def _load(source):
-    try:return json.loads(bucket.blob(_path(source)).download_as_text())
+    blob=bucket.blob(_path(source))
+    try:
+        blob.reload()
+        state=json.loads(blob.download_as_text(if_generation_match=blob.generation))
+        if not state.get("updated_at") and getattr(blob,"updated",None):
+            state["updated_at"]=blob.updated.isoformat()
+        return state
     except NotFound:return None
 
 def _save(source,state):
+    state["updated_at"]=datetime.now(timezone.utc).isoformat()
     bucket.blob(_path(source)).upload_from_string(json.dumps(state,ensure_ascii=False),content_type='application/json')
 
 def _response(state, *, added_this_call=0, reused_result=False):
-    return {'status':state['status'],'snapshot_id':state.get('snapshot_id'),'run_id':state.get('run_id'),
+    return {'status':state['status'],'snapshot_id':state.get('snapshot_id'),'run_id':state.get('run_id'),'request_key':state.get('request_key'),
         'discovered_urls':state.get('new',0), 'added_this_call':added_this_call,
         'reused_result':reused_result, 'count_method':state.get('count_method'),
         'received':state.get('received'), 'valid_posts':state.get('valid_posts'),
@@ -46,17 +53,28 @@ def _response(state, *, added_this_call=0, reused_result=False):
         'timings':state.get('timings',{}),'scanned_sources':1,'failed_sources':1 if state['status']=='FAILED' else 0}
 
 
-def scan(source_id,*,start=False):
+def scan(source_id,*,start=False,request_key=None,request_started_at=None):
     source=get_source(source_id) if start else None
     with document_lock('media-scan-'+hashlib.sha256((BASE+source_id).encode()).hexdigest()):
         state=_load(source_id)
+        if request_key and state:
+            if not state.get('request_key'):
+                # Migrate an in-flight legacy snapshot without triggering again.
+                same_passage = state['status'] in {'RUNNING','STARTING','UNKNOWN'}
+                if request_started_at and state.get('updated_at'):
+                    same_passage |= datetime.fromisoformat(state['updated_at']) >= datetime.fromisoformat(request_started_at)
+                if same_passage:
+                    state['request_key']=request_key
+                    _save(source_id,state)
+            if state.get('request_key') == request_key and state['status'] not in {'RUNNING','STARTING','UNKNOWN'}:
+                return _response(state,reused_result=state['status']=='COMPLETE')
         if start and (not state or state['status'] not in {'RUNNING','STARTING','UNKNOWN'}):
             if source.get('ACQUISITION_MODE')!='LINKEDIN_BRIGHTDATA':raise ValueError('Source non configurée en LinkedIn Bright Data')
             url=source.get('DOMAIN') or ''
             limit=int(os.getenv('MEDIA_LINKEDIN_LIMIT_PER_INPUT','100'))
             config={'limit_per_input':limit};provider.validate_config(url,config)
             provider._token()
-            state={'status':'STARTING','url':url,'limit':limit,'run_id':uuid.uuid4().hex}
+            state={'status':'STARTING','url':url,'limit':limit,'run_id':uuid.uuid4().hex,'request_key':request_key,'created_at':datetime.now(timezone.utc).isoformat()}
             _save(source_id,state)
             try:state['snapshot_id']=provider.trigger(url,config)
             except provider.AmbiguousTrigger:
