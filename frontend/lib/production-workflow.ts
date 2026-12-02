@@ -3,7 +3,7 @@ import type { WorkflowArtifact, WorkflowArtifactSummary, ProductionListItem, Pro
 import type { ProductionDocument } from "@/types/production-document";
 const root = (id: string) => `/production/${encodeURIComponent(id)}/workflow`;
 export async function browseProductions(offset = 0): Promise<ProductionListItem[]> {
-  const res = await api.get(`/production/?limit=100&offset=${offset}`);
+  const res = await api.get(`/production/?limit=100&offset=${offset}&scope=survey`);
   return res.productions;
 }
 export async function readProduction(id: string): Promise<ProductionWorkspace> {
@@ -19,9 +19,7 @@ export async function startPlan(id: string, requestId: string): Promise<Workflow
   return (await api.post(`${root(id)}/plan-jobs`, { request_id: requestId })).artifact;
 }
 export async function saveReviewedPlan(id: string, requestId: string, text: string, parent: string | null): Promise<WorkflowArtifact> {
-  return (await api.post(`${root(id)}/approved-plans`, {
-    request_id: requestId, reviewed_plan: text, parent_artifact_id: parent,
-  })).artifact;
+  return (await api.post(`${root(id)}/approved-plans`, { request_id: requestId, reviewed_plan: text, parent_artifact_id: parent })).artifact;
 }
 export async function startDocument(id: string, requestId: string, planId: string): Promise<WorkflowArtifact> {
   return (await api.post(`${root(id)}/document-jobs`, { request_id: requestId, plan_artifact_id: planId })).artifact;
@@ -30,7 +28,5 @@ export async function importDocument(id: string, requestId: string, document: Pr
   return (await api.post(`${root(id)}/import-document`, { request_id: requestId, document, plan_artifact_id: planId })).artifact;
 }
 export async function refreshArtifact(id: string, artifact: string, responseId?: string): Promise<WorkflowArtifact> {
-  return (await api.post(`${root(id)}/artifacts/${encodeURIComponent(artifact)}/refresh`, {
-    response_id: responseId || null,
-  })).artifact;
+  return (await api.post(`${root(id)}/artifacts/${encodeURIComponent(artifact)}/refresh`, { response_id: responseId || null })).artifact;
 }
