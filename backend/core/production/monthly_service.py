@@ -121,7 +121,11 @@ def _profile(user_id):
         raise ValueError("Utilisateur actif introuvable.")
     profile = get_user_profile(user_id=user_id) or {}
     if profile.get("profile_structured_status") != "READY" or not profile.get("structured_profile"):
-        raise ValueError("Le profil structuré de l’utilisateur doit être READY.")
+        # Monthly eligibility is active account + ready Digests. The saved
+        # Digest contexts remain available; an unavailable current profile is
+        # not an extra eligibility filter and is never represented as READY.
+        profile = {**profile, "structured_profile": {}, "profile_source_hash": None,
+                   "monthly_context_note": "Profil courant non READY ; utiliser les contextes enregistrés dans les Digests sans inventer de responsabilités."}
     return account, profile
 
 
@@ -168,7 +172,7 @@ def _index(snapshots):
     return references, ids
 
 
-def prepare(payload):
+def prepare(payload, *, complete_previous_boundary=True):
     user_id, language = str(payload.user_id), payload.language
     key = f"getcurator/monthly-user/{user_id}/{payload.month}/{language}"
     production_id = str(uuid5(NAMESPACE_URL, key + (f"/{payload.request_id}" if payload.new_version else "")))
@@ -191,46 +195,65 @@ def prepare(payload):
     snapshots, empty_ids = _read_period(current["digest_ids"], start, end, "CURRENT", cache)
     if not snapshots:
         raise ValueError("Aucun contenu lié aux Digests n’est publié dans la période demandée.")
-    reference = previous_reference(user_id, previous_start.strftime("%Y-%m"), language)
     reference_id = None
     reference_document_id = None
     comparison = "NONE"
-    if reference:
-        previous_production, previous_document = reference
-        previous_snapshots = [s for s in previous_production["corpus"]["reports"]
-                              if s["payload"].get("monthly_period_role") == "CURRENT"
-                              and s["payload"].get("source_type") == "DIGEST_SUBJECT"]
-        if previous_snapshots:
-            for saved in previous_snapshots:
-                frozen = _snapshot(saved["report_id"], saved["version_number"], saved["payload"])
-                snapshots.append(_scoped_snapshot(frozen, "PREVIOUS"))
-            reference_id = previous_production["production_id"]
-            reference_document_id = previous_document["artifact_id"]
-            reference_payload = {
-                "source_type": "MONTHLY_REFERENCE", "subject": previous_production["title"],
-                "production_id": reference_id, "document_artifact_id": reference_document_id,
-                "corpus_sha256": previous_production["corpus_sha256"],
-                "document": previous_document["result"]["document"], "context_only": True,
-                "profile_context": previous_production["corpus"]["request"]["monthly_user"].get("structured_profile"),
-                "profile_source_hash": previous_production["corpus"]["request"]["monthly_user"].get("profile_source_hash"),
-            }
-            snapshots.append(_snapshot(f"monthly-reference:{reference_id}:{reference_document_id}", 1, reference_payload))
-            previous = previous_production["corpus"]["request"]["monthly_user"]["current_coverage"]
-            comparison = "MONTHLY_REPORT"
-    if comparison == "NONE":
-        if previous["digest_ids"]:
-            from core.digest.subject_preview_service import PreviewUnavailable
-            try:
-                previous = _complete_boundary_digest(user_id, previous_start, previous_end)
-            except PreviewUnavailable as exc:
-                # The prior month remains explicitly partial; lack of prior
-                # Editorials must not prevent a usable current-month report.
-                previous["boundary_completion_error"] = str(exc)
-        if previous["digest_ids"]:
-            previous_snapshots, _ = _read_period(previous["digest_ids"], previous_start, previous_end, "PREVIOUS", cache)
-            snapshots.extend(previous_snapshots)
+    current_snapshots = list(snapshots)
+    previous_coverage_before_reference = copy.deepcopy(previous)
+    try:
+        reference = previous_reference(user_id, previous_start.strftime("%Y-%m"), language)
+        if reference:
+            previous_production, previous_document = reference
+            previous_snapshots = [s for s in previous_production["corpus"]["reports"]
+                                  if s["payload"].get("monthly_period_role") == "CURRENT"
+                                  and s["payload"].get("source_type") == "DIGEST_SUBJECT"]
             if previous_snapshots:
-                comparison = "DIGESTS"
+                for saved in previous_snapshots:
+                    frozen = _snapshot(saved["report_id"], saved["version_number"], saved["payload"])
+                    snapshots.append(_scoped_snapshot(frozen, "PREVIOUS"))
+                reference_id = previous_production["production_id"]
+                reference_document_id = previous_document["artifact_id"]
+                reference_payload = {
+                    "source_type": "MONTHLY_REFERENCE", "subject": previous_production["title"],
+                    "production_id": reference_id, "document_artifact_id": reference_document_id,
+                    "corpus_sha256": previous_production["corpus_sha256"],
+                    "document": previous_document["result"]["document"], "context_only": True,
+                    "profile_context": previous_production["corpus"]["request"]["monthly_user"].get("structured_profile"),
+                    "profile_source_hash": previous_production["corpus"]["request"]["monthly_user"].get("profile_source_hash"),
+                }
+                snapshots.append(_snapshot(f"monthly-reference:{reference_id}:{reference_document_id}", 1, reference_payload))
+                previous = previous_production["corpus"]["request"]["monthly_user"]["current_coverage"]
+                comparison = "MONTHLY_REPORT"
+        if comparison == "NONE":
+            if previous["digest_ids"]:
+                from core.digest.subject_preview_service import PreviewUnavailable
+                try:
+                    if complete_previous_boundary:
+                        previous = _complete_boundary_digest(user_id, previous_start, previous_end)
+                except PreviewUnavailable as exc:
+                    # The prior month remains explicitly partial; lack of prior
+                    # Editorials must not prevent a usable current-month report.
+                    previous["boundary_completion_error"] = str(exc)
+            if previous["digest_ids"]:
+                try:
+                    previous_snapshots, _ = _read_period(previous["digest_ids"], previous_start, previous_end, "PREVIOUS", cache)
+                except ValueError as exc:
+                    logger.warning("Référence Digest antérieure inutilisable : %s", exc)
+                    previous_snapshots = []
+                    previous["reference_error"] = str(exc)
+                snapshots.extend(previous_snapshots)
+                if previous_snapshots:
+                    comparison = "DIGESTS"
+
+    except Exception as exc:
+        # Prior-month context is optional. Its absence, corruption or temporary
+        # unavailability must not invalidate an otherwise complete current month.
+        logger.exception("Référence mensuelle antérieure indisponible : %s", user_id)
+        snapshots = current_snapshots
+        previous = previous_coverage_before_reference
+        previous["reference_error"] = str(exc)[:500]
+        reference_id = reference_document_id = None
+        comparison = "NONE"
 
     name = str(account.get("DISPLAY_NAME") or account.get("NAME") or user_id)
     audience_type = "EXPERT" if str(account.get("PROFILE_TYPE") or "").upper() == "EXPERT" else "USER"
@@ -246,6 +269,7 @@ def prepare(payload):
         "previous_month": previous_start.strftime("%Y-%m"),
         "reference_production_id": reference_id, "reference_document_artifact_id": reference_document_id,
         "structured_profile": profile["structured_profile"],
+        "profile_context_note": profile.get("monthly_context_note"),
         "profile_source_hash": profile.get("profile_source_hash"),
         "automatic_document_attempts": MAX_DOCUMENT_ATTEMPTS,
     }
@@ -548,6 +572,16 @@ def run_background(production_id, response_id=None):
 
 
 def _run_background(production_id, response_id=None):
+    from core.automation.store import Busy, report_execution
+    try:
+        with report_execution(production_id):
+            return _run_background_local(production_id, response_id)
+    except Busy:
+        logger.info("Monthly déjà pris en charge ou créneaux occupés : %s", production_id)
+        raise
+
+
+def _run_background_local(production_id, response_id=None):
     """Continue without an open browser; resume safely after process restart.
 
     The in-process lock prevents duplicate pollers. Artifact reservations are
