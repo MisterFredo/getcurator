@@ -76,7 +76,7 @@ export default function TouchMonthlyEditionList({
   const [expertFilter, setExpertFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("ACTIVE");
   const [periodFilter, setPeriodFilter] = useState("");
-  const [typeFilter, setTypeFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("STANDALONE");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -208,7 +208,7 @@ export default function TouchMonthlyEditionList({
         await deleteTouchEdition(row.edition.edition_id);
       } else if (action === "reopen" && row.edition) {
         await api.post(`/touch/editions/${encodeURIComponent(row.edition.edition_id)}/reopen`, {});
-        window.location.assign(`/admin/touch?edition_id=${encodeURIComponent(row.edition.edition_id)}`);
+        window.location.assign(`/admin/survey/research?edition_id=${encodeURIComponent(row.edition.edition_id)}`);
         return;
       } else if (row.reportId) {
         const path = `/touch/reports/${encodeURIComponent(row.reportId)}`;
@@ -232,8 +232,8 @@ export default function TouchMonthlyEditionList({
     <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">Reports and corpora</h2>
-          <p className="mt-1 text-sm text-gray-500">Monthly editions and standalone reports, including previous archived reports.</p>
+          <h2 className="text-lg font-semibold text-gray-900">Rapports de recherche et archives Touch</h2>
+          <p className="mt-1 text-sm text-gray-500">Recherches par sujet. Les anciennes éditions mensuelles Touch restent accessibles via le filtre de type. Les nouveaux mensuels sont créés dans Monthly.</p>
         </div>
         <button type="button" disabled={interactionsDisabled} onClick={() => setReload(value => value + 1)} className={buttonClass}>Refresh</button>
       </div>
@@ -251,7 +251,7 @@ export default function TouchMonthlyEditionList({
           {periods.map(period => <option key={period} value={period}>{period}</option>)}
         </select>
         <select aria-label="Filter by type" value={typeFilter} onChange={event => setTypeFilter(event.target.value)} className={selectClass}>
-          <option value="">All types</option><option value="MONTHLY">Monthly editions</option><option value="STANDALONE">Standalone reports</option>
+          <option value="">All types</option><option value="MONTHLY">Anciennes éditions mensuelles Touch</option><option value="STANDALONE">Recherches par sujet</option>
         </select>
       </div>
       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-gray-50 p-3">
@@ -274,7 +274,7 @@ export default function TouchMonthlyEditionList({
               checked={selectedIds.has(row.reportId)} onChange={() => toggleReport(row.reportId!)} />}
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-gray-500">
-                {row.type === "MONTHLY" ? "Monthly edition" : "Standalone report"}
+                {row.type === "MONTHLY" ? "Ancienne édition mensuelle Touch" : "Recherche par sujet"}
                 {row.expertId && ` · ${expertNames[row.expertId] ?? row.expertId}`}
                 {row.period && ` · ${row.period}`}
               </p>
@@ -296,7 +296,7 @@ export default function TouchMonthlyEditionList({
             </div>
             <div className="flex flex-wrap items-start gap-2">
               {row.edition?.status === "TO_REVIEW" && <Link
-                href={`/admin/touch?edition_id=${encodeURIComponent(row.edition.edition_id)}`}
+                href={`/admin/survey/research?edition_id=${encodeURIComponent(row.edition.edition_id)}`}
                 aria-disabled={interactionsDisabled} onClick={event => { if (interactionsDisabled) event.preventDefault(); }}
                 className={`rounded-lg bg-ratecard-blue px-3 py-2 text-sm text-white${interactionsDisabled ? " cursor-not-allowed opacity-50" : ""}`}>Review corpus</Link>}
               {row.edition?.status === "GENERATED" && <button type="button" disabled={interactionsDisabled} onClick={() => void manage(row, "reopen")} className={buttonClass}>Reopen corpus</button>}
