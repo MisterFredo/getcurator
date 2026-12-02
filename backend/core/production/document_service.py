@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261202-structured-number-bindings-v15"
+NUMERIC_VALIDATOR_REVISION = "20261202-enumeration-duration-v16"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -364,6 +364,18 @@ def metric_display_matches(value, display):
     Preserve the existing coefficient convention. Never rewrite the metric,
     its display, its source or a qualifier; evidence checks remain separate.
     """
+    # A trailing duration qualifies the amount, not the metric's scalar value.
+    # Keep it in the document; remove it only from this identity comparison.
+    # In particular, value=6 must not match the duration in "$135m over 6 months".
+    duration = re.fullmatch(
+        r"(?P<amount>.+?)\s+(?:over|sur)\s+"
+        r"(?:[1-9][0-9]*|one|two|three|four|five|six|seven|eight|nine|ten|"
+        r"eleven|twelve|un|une|deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze)"
+        r"\s+(?:days?|weeks?|months?|years?|jours?|semaines?|mois|ans?|années?)",
+        display.strip(), flags=re.IGNORECASE,
+    )
+    if duration:
+        display = duration.group("amount")
     expected = Decimal(str(value))
     if expected in numbers_in_quote(display):
         return True
