@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { digestBatchMessage, generateUserDigestsV2 } from "@/lib/digest-v2";
+import { digestBatchMessage, generateAllProfileDigestsV2, generateUserDigestsV2 } from "@/lib/digest-v2";
 
 const RETIRED_OPERATIONS: Record<string, string> = {
   "initialize-touch-histories":
@@ -31,9 +31,12 @@ export function useCockpitOperations() {
 
       if (
         operation === "generate-all-digests" ||
+        operation === "generate-profile-digests-v2" ||
         operation === "generate-user-digests-v2"
       ) {
-        const result = await generateUserDigestsV2(undefined, setSuccess);
+        const generate = operation === "generate-user-digests-v2"
+          ? generateUserDigestsV2 : generateAllProfileDigestsV2;
+        const result = await generate(undefined, setSuccess);
         setSuccess(digestBatchMessage(result));
         if (result.errors.length) setError(result.errors.join(" · "));
         return result;
