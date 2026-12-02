@@ -1,3 +1,4 @@
+from typing import Literal
 import logging
 import json
 from core.production import workflow_repository, workflow_service
@@ -1029,6 +1030,7 @@ def create_production(
 
 @router.get("/")
 def browse_productions(
+    scope: Literal["all", "survey", "monthly"] = "all",
     limit: int = Query(
         default=20,
         ge=1,
@@ -1044,6 +1046,7 @@ def browse_productions(
             list_productions(
                 limit=limit,
                 offset=offset,
+                scope=scope,
             )
         )
 
