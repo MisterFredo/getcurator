@@ -177,6 +177,8 @@ def get_source_for_scan(
 
 def scan_source(
     source_id: str,
+    *,
+    allow_linkedin: bool = True,
 ):
 
     source = get_source_for_scan(
@@ -193,6 +195,8 @@ def scan_source(
     # ========================================================
 
     if source.get("ACQUISITION_MODE") == "LINKEDIN_BRIGHTDATA":
+        if not allow_linkedin:
+            raise ValueError("La collecte Web ne peut pas déclencher Bright Data.")
         from core.discovery.linkedin_brightdata_service import scan
         return scan(source_id, start=True)
 
