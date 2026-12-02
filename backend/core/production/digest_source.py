@@ -112,6 +112,24 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
         raise ValueError(f"Digest introuvable ou dupliqué : {digest_id}.")
     row = rows[0]
     document = json.loads(row["DOCUMENT"])
+    cards = document.get("cards")
+    if not isinstance(cards, list):
+        raise ValueError(f"Le Digest {digest_id} : liste de cartes absente ou invalide.")
+    if cards == []:
+        # Legacy saved weekly Digests predate selection_status/coverage_end.
+        # Only an explicit empty list is eligible; missing/malformed cards and
+        # explicit nonterminal selection statuses must never become coverage.
+        if document.get("selection_status") not in (None, "completed"):
+            raise ValueError(f"Le Digest {digest_id} : sélection non terminée.")
+        digest_start = date.fromisoformat(str(row["PERIOD_START"])[:10])
+        digest_end = date.fromisoformat(str(row["PERIOD_END"])[:10])
+        if digest_end <= digest_start or digest_start > end or digest_end <= start:
+            raise ValueError(f"Le Digest {digest_id} : période absente, invalide ou hors du mois.")
+        raise ValueError(f"Le Digest {digest_id} n’a aucun contenu dans la période choisie.")
+    if any(not isinstance(card, dict) or not isinstance(card.get("contents"), list)
+           or any(not isinstance(content, dict) for content in card["contents"])
+           for card in cards):
+        raise ValueError(f"Le Digest {digest_id} : cartes ou références invalides.")
     refs = list(dict.fromkeys(
         str(content["id"])
         for card in document.get("cards", [])
@@ -119,8 +137,6 @@ def read_digest_source(digest_id, start: date, end: date, profile_cache):
         if content.get("id")
     ))
     if not refs:
-        if document.get("selection_status") == "completed" and not document.get("cards"):
-            raise ValueError(f"Le Digest {digest_id} n’a aucun contenu dans la période choisie.")
         raise ValueError(f"Le Digest {digest_id} ne contient aucune référence de contenu.")
 
     contents = query_bq(sql=f"""
