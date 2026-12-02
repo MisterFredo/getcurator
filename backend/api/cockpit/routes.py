@@ -127,5 +127,3 @@ def start_library_post_requalification(background_tasks:BackgroundTasks):
     from core.company import library_post_requalify_job
     return library_post_requalify_job.launch(background_tasks)
 
-from api.cockpit.automation import router as automation_router
-router.include_router(automation_router)
