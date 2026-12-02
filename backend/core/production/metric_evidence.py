@@ -98,6 +98,61 @@ def _existing_count_witness(document, page, source, content, metric, numbers):
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
+
+_SMALL_COUNTS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7,
+    "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12}
+_ENUM_UNITS = {"format", "formats", "type", "types", "category", "categories", "catégorie", "catégories"}
+
+
+def _omit_derived_enumeration(page, metric, source, normalizations):
+    """Downgrade a counted explicit list, never manufacture a numerical witness.
+
+    Only small count displays and a unique same-page closed enumeration qualify.
+    Remove the redundant KPI and the count word, preserving the enumerated items
+    and every source unchanged. Semantic review still checks those items.
+    """
+    value = Decimal(str(metric.value))
+    if value != value.to_integral_value() or not 2 <= value <= 12:
+        return False
+    unit_pattern = "|".join(sorted(_ENUM_UNITS, key=len, reverse=True))
+    display = re.fullmatch(r"\s*(\d+)\s+(" + unit_pattern + r")\s*", metric.display_value, re.IGNORECASE)
+    if not display or int(display[1]) != value:
+        return False
+    unit = display[2].casefold()
+    if not re.search(r"(?<!\w)" + re.escape(unit) + r"(?!\w)", metric.label, re.IGNORECASE):
+        return False
+    counts = "|".join(sorted(_SMALL_COUNTS, key=len, reverse=True))
+    pattern = re.compile(r"(?<!\w)(?P<count>\d+|" + counts + r")\s+"
+        r"(?:(?:[\w'-]+)\s+){0,5}(?P<unit>" + re.escape(unit) + r")\s*:\s*"
+        r"(?P<items>[^.;:\n]+)", re.IGNORECASE)
+    matches = []
+    for field in ("paragraphs", "bullets"):
+        for index, text in enumerate(getattr(page, field)):
+            for match in pattern.finditer(text):
+                word = match["count"].casefold()
+                count = int(word) if word.isdigit() else _SMALL_COUNTS[word]
+                items = [re.sub(r"^(?:and|et)\s+", "", item.strip(), flags=re.IGNORECASE)
+                         for item in re.split(r"\s*,\s*|\s+(?:and|et)\s+", match["items"], flags=re.IGNORECASE)]
+                if count == value and len(items) == count and all(0 < len(item) <= 100 for item in items):
+                    matches.append((field, index, text, match))
+    if len(matches) != 1:
+        return False
+    field, index, text, match = matches[0]
+    end = match.end("count")
+    while end < len(text) and text[end].isspace():
+        end += 1
+    updated = text[:match.start("count")] + text[end:]
+    getattr(page, field)[index] = updated
+    if normalizations is not None:
+        normalizations.append({"kind": "DERIVED_ENUMERATION_METRIC_OMITTED",
+            "page_id": page.page_id, "metric_label": metric.label,
+            "value": metric.value, "source_id": source.id,
+            "location": f"{field}/{index}", "before": text, "after": updated,
+            "reason": "Comptage dérivé non chiffré par la citation : KPI et cardinalité retirés ; liste et preuves conservées pour relecture."})
+    return True
+
 def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *, display_matches=None):
     sources = {source.id: source for source in document.sources}
     reports = {(report.report_id, report.version_number): report.payload for report in corpus.reports}
@@ -144,6 +199,8 @@ def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *,
                         "metric_label": metric.label, "old_source_id": source.id, "source_id": existing.id,
                         "content_id": source.content_id, "value": metric.value, "json_pointer": existing.json_pointer,
                         "reason": "Passage intégral du même contenu, déjà cité sur la page ; compte suivi de son unité et de l’indicateur nommé. Contexte soumis à la relecture."})
+                continue
+            if has_narrative and _omit_derived_enumeration(page, metric, source, normalizations):
                 continue
             if (value not in narrative_values and has_narrative
                     and not re.search(r"(?<!\d)" + re.escape(format(value.normalize(), "f")).replace(r"\.", r"[.,]") + r"(?!\d)", narrative)):
