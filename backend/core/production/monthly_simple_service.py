@@ -24,7 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
-METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v4"
+METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v5"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -362,7 +362,32 @@ def apply_edits(document, issues, raw):
         if not candidate["pages"][i]["metrics"] and candidate["pages"][i]["layout"] == "METRICS":
             candidate["pages"][i]["layout"] = "ANALYSIS"
     resolved = [i for i in resolved if issues[i]["location"] not in unchanged]
-    return candidate, resolved
+    # Conservative fallback: omit an unchanged standalone bullet explicitly
+    # blocked by numerical review. Never invent a comparator, date or value.
+    # Only locations actually submitted as no-op/empty edits are eligible.
+    omitted = set()
+    for issue in issues:
+        location = issue["location"]
+        match = re.fullmatch(r"/pages/(\d+)/bullets/(\d+)", location)
+        if (match and location in unchanged and issue.get("code") == "NUMBER"
+                and issue.get("severity") == "BLOCKING"):
+            index, offset = map(int, match.groups())
+            page = candidate["pages"][index]
+            # Keep required page evidence/content; never blank an entire page.
+            if page.get("paragraphs") or len(page.get("bullets", [])) > 1:
+                omitted.add((index, offset))
+    for index in {index for index, _ in omitted}:
+        page = candidate["pages"][index]
+        offsets = {offset for i, offset in omitted if i == index}
+        if not page.get("paragraphs") and len(offsets) >= len(page["bullets"]):
+            omitted = {(i, j) for i, j in omitted if i != index}
+    for index, offset in sorted(omitted, reverse=True):
+        del candidate["pages"][index]["bullets"][offset]
+    for i, issue in enumerate(issues):
+        match = re.fullmatch(r"/pages/(\d+)/bullets/(\d+)", issue["location"])
+        if match and tuple(map(int, match.groups())) in omitted and i not in resolved:
+            resolved.append(i)
+    return candidate, sorted(resolved)
 
 
 def _parent(pid, request):
