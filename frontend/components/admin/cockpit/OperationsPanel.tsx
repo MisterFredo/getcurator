@@ -12,7 +12,7 @@ const groups: { title: string; operations: Operation[] }[] = [
     { id: "restart-destock", label: "Restart Destock", description: "Réactiver les RAW STOPPED du périmètre prévu par le service existant." },
   ] },
   { title: "Digests V2", operations: [
-    { id: "generate-profile-digests-v2", label: "Générer les Digests · Utilisateurs et experts", description: "Traiter la semaine précédente. Préserver les semaines complètes et compléter les Digests provisoires. Garder cette page ouverte : ce lancement s’exécute dans le navigateur." },
+    { id: "generate-profile-digests-v2", label: "Générer les Digests · Utilisateurs et experts", description: "Traiter la dernière échéance hebdomadaire due. Préserver les semaines complètes et compléter les Digests provisoires. Le traitement est enregistré côté serveur ; suivi dans Production & planning." },
   ] },
   { title: "Maintenance", operations: [
     { id: "rebuild-company", label: "Rebuild Company", description: "Compléter les relations Content → Company." },
