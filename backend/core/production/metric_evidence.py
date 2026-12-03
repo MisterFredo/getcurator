@@ -199,6 +199,70 @@ def _structured_currency_witness(document, page, source, content, metric, displa
     return existing
 
 
+def _page_duration_witness(document, page, metric, reports, display_matches):
+    """Use a unique exact-label duration from a content already cited on this page.
+
+    Never scan unrelated contents or use titles as proof. Actor presence must
+    agree in the page narrative and a full analytical passage cited on it.
+    """
+    units = {"year": "year", "years": "year", "an": "year", "ans": "year",
+             "annee": "year", "annees": "year", "month": "month", "months": "month",
+             "mois": "month", "day": "day", "days": "day", "jour": "day", "jours": "day"}
+    display = re.fullmatch(r"\s*([0-9]+(?:[.,][0-9]+)?)\s+([A-Za-zéè]+)\s*", metric.display_value)
+    if not display or units.get(next(iter(_tokens(display[2])), "")) is None or not display_matches:
+        return None
+    display_unit = units[next(iter(_tokens(display[2])))]
+    page_terms = _tokens(" ".join([page.title, *page.paragraphs, *page.bullets, page.takeaway]))
+    matches = {}
+    for anchor in list(document.sources):
+        if anchor.id not in page.source_ids:
+            continue
+        report = reports.get((anchor.report_id, anchor.report_version))
+        content = _content(report, anchor)
+        if not content:
+            continue
+        # An existing analytical witness must itself mention the actor.
+        pointer = getattr(anchor, "json_pointer", "")
+        fields = {f"/contents/{content[0]}/{field}": content[1].get(field)
+                  for field in ("excerpt", "signal_analytique", "mecanique_expliquee", "enjeu_strategique", "point_de_friction")}
+        if pointer not in fields or fields[pointer] != anchor.quote:
+            continue
+        for index, quote in enumerate(content[1].get("chiffres") or []):
+            parsed = _row(quote)
+            if not parsed:
+                continue
+            parts, value = parsed
+            actor = _tokens(parts[3])
+            row_units = _tokens(parts[2])
+            if (_tokens(parts[0]) != _tokens(metric.label)
+                    or len(row_units) != 1 or units.get(next(iter(row_units))) != display_unit
+                    or not actor or actor & {"aucun", "none", "unknown"}
+                    or not actor <= page_terms or not actor <= _tokens(anchor.quote)
+                    or Decimal(str(metric.value)) != value
+                    or not display_matches(float(value), metric.display_value)):
+                continue
+            key = (anchor.report_id, anchor.report_version, anchor.content_id, index, quote)
+            matches[key] = (anchor, content[0], index, quote)
+    if len(matches) != 1:
+        return None
+    anchor, content_index, row_index, quote = next(iter(matches.values()))
+    pointer = f"/contents/{content_index}/chiffres/{row_index}"
+    witness = next((item for item in document.sources
+        if item.report_id == anchor.report_id and item.report_version == anchor.report_version
+        and item.content_id == anchor.content_id and item.json_pointer == pointer and item.quote == quote), None)
+    if witness is None:
+        used = {item.id for item in document.sources}
+        suffix = 1
+        while f"KPI{suffix}" in used:
+            suffix += 1
+        witness = anchor.model_copy(update={"id": f"KPI{suffix}", "json_pointer": pointer, "quote": quote})
+        document.sources.append(witness)
+    if witness.id not in page.source_ids:
+        page.source_ids.append(witness.id)
+    metric.source_id = witness.id
+    return witness
+
+
 def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *, display_matches=None):
     sources = {source.id: source for source in document.sources}
     reports = {(report.report_id, report.version_number): report.payload for report in corpus.reports}
@@ -238,6 +302,17 @@ def normalize_monthly_metrics(document, corpus, numbers, normalizations=None, *,
                             "source_id": bound.id, "before": before, "after": metric.value,
                             "json_pointer": bound.json_pointer,
                             "reason": "Ligne unique du même contenu : indicateur, acteur, devise et affichage concordants ; contexte soumis à relecture."})
+                    source = bound
+            if Decimal(str(metric.value)) not in numbers(source.quote):
+                bound = _page_duration_witness(document, page, metric, reports, display_matches)
+                if bound is not None:
+                    sources[bound.id] = bound
+                    if normalizations is not None:
+                        normalizations.append({"kind": "PAGE_DURATION_WITNESS_BOUND",
+                            "page_id": page.page_id, "old_source_id": source.id,
+                            "source_id": bound.id, "value": metric.value,
+                            "json_pointer": bound.json_pointer,
+                            "reason": "Durée de même libellé et unité, avec acteur présent dans le texte et une preuve analytique déjà citée sur la page ; ligne structurée unique."})
                     source = bound
             value = Decimal(str(metric.value))
             if value in numbers(source.quote):
