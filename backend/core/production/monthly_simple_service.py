@@ -14,7 +14,7 @@ from uuid import NAMESPACE_URL, uuid5
 from pydantic import BaseModel, ConfigDict, Field
 from core.production import workflow_repository as repo, workflow_service as workflow, monthly_state as state
 from core.production.document_models import ProductionDocument
-from core.production.document_service import client, load_corpus, validate_against_corpus
+from core.production.document_service import client, load_corpus, validate_against_corpus, numbers_in_quote
 from core.production.monthly_review import review_input
 
 POLICY = "MONTHLY_SIMPLE_V1"
@@ -24,7 +24,7 @@ RELEASE_KIND = POLICY + "_RELEASE"
 PARALLEL_REVIEW_KIND = "MONTHLY_SIMPLE_PARALLEL_REVIEW_V1"
 PARALLEL_CONTRACT = "monthly-simple-parallel-number-context-v2"
 PAGES_PER_REVIEW = 3
-METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v5"
+METRIC_REPAIR_REVISION = "monthly-saved-patch-contract-v6-chart-omission"
 GENERATION_GUIDANCE = """
 Réalise une présentation mensuelle utile qui compile et analyse les Digests du
 mois. Regroupe les développements, explique leur intérêt pour le profil sans
@@ -162,6 +162,14 @@ reprises signalées de cette valeur, sans déclarer résolue une issue dont le
 problème subsiste ailleurs dans les champs concernés.
 """
 
+REPAIR_INSTRUCTIONS += """
+Pour /pages/N/chart signalé, text=null demande le retrait du graphique.
+Ne fournis jamais un graphique réécrit ni une nouvelle série. Le service
+conserve le texte et retire le graphique seulement si la page garde de la
+matière et si les valeurs signalées ne subsistent pas ailleurs dans le document.
+"""
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -289,7 +297,7 @@ def review_jobs(document, corpus):
 def _repairable(document, issues):
     allowed = _locations(document)
     return list(dict.fromkeys(issue["location"] for issue in issues if issue["location"] in allowed
-        and re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway)|(?:paragraphs|bullets|cautions|metrics)/\d+)", issue["location"])))
+        and re.fullmatch(r"/pages/\d+/(?:(?:title|eyebrow|takeaway|chart)|(?:paragraphs|bullets|cautions|metrics)/\d+)", issue["location"])))
 
 
 def _metric_correction(text):
@@ -307,6 +315,50 @@ def _metric_correction(text):
         if not isinstance(value, str):
             raise original
         return MetricCorrection.model_validate_json(value).model_dump(mode="json")
+
+
+def _omit_blocked_charts(candidate, issues, resolved):
+    """Remove a review-blocked quantitative chart; never supply a missing date.
+
+    Resolve only when its values are absent from all remaining reader content.
+    A chart-only page or a repeated numerical claim stays blocked.
+    """
+    for issue_index, issue in enumerate(issues):
+        match = re.fullmatch(r"/pages/(\d+)/chart", issue.get("location", ""))
+        if (not match or issue.get("code") != "NUMBER" or issue.get("severity") != "BLOCKING"):
+            continue
+        index = int(match[1])
+        if index >= len(candidate["pages"]):
+            continue
+        page = candidate["pages"][index]
+        chart = page.get("chart")
+        if not chart or not any(str(text).strip() for text in
+                [*page.get("paragraphs", []), *page.get("bullets", []), page.get("takeaway", "")]):
+            continue
+        values = {point["value"] for point in chart.get("points", [])}
+        if not values:
+            continue
+        repeated = False
+        for other in candidate["pages"]:
+            if other.get("layout") in {"COVER", "SOURCES"}:
+                # Cover remains reader-facing and may repeat the chart claim.
+                if other.get("layout") == "SOURCES":
+                    continue
+            texts = [other.get("title", ""), other.get("eyebrow", ""), other.get("takeaway", ""),
+                     *other.get("paragraphs", []), *other.get("bullets", []), *other.get("cautions", [])]
+            if values & numbers_in_quote(" ".join(texts)):
+                repeated = True
+            if any(metric.get("value") in values for metric in other.get("metrics", [])):
+                repeated = True
+            if other is not page and any(point.get("value") in values for point in (other.get("chart") or {}).get("points", [])):
+                repeated = True
+        if repeated:
+            continue
+        page["chart"] = None
+        if page.get("layout") in {"COMPARISON", "TREND"}:
+            page["layout"] = "ANALYSIS"
+        if issue_index not in resolved:
+            resolved.append(issue_index)
 
 
 def apply_edits(document, issues, raw):
@@ -331,6 +383,11 @@ def apply_edits(document, issues, raw):
         pointer, text = edit["location"], edit["text"]
         parts = pointer.split("/")
         index, field = int(parts[2]), parts[3]
+        if field == "chart":
+            if text is not None:
+                raise ValueError("Un graphique signalé peut seulement être retiré, jamais réécrit.")
+            unchanged.add(pointer)
+            continue
         if field == "metrics":
             offset = int(parts[4])
             if text is None:
@@ -387,6 +444,7 @@ def apply_edits(document, issues, raw):
         match = re.fullmatch(r"/pages/(\d+)/bullets/(\d+)", issue["location"])
         if match and tuple(map(int, match.groups())) in omitted and i not in resolved:
             resolved.append(i)
+    _omit_blocked_charts(candidate, issues, resolved)
     return candidate, sorted(resolved)
 
 
@@ -525,7 +583,19 @@ def _can_recover_saved_repair(repair):
         return False
     if repair["status"] == "completed" and isinstance(
             (repair.get("result") or {}).get("resolved_issues"), list):
-        return False
+        # A previous contract could not omit charts. Reuse its saved response
+        # only when that exact unsupported field remains a blocking issue.
+        if repair["request"].get("saved_repair_revalidation") == METRIC_REPAIR_REVISION:
+            return False
+        review_id = repair["request"].get("review_artifact_id")
+        review = _get(repair.get("production_id"), review_id) if review_id and repair.get("production_id") else None
+        issues = (((review or {}).get("result") or {}).get("assessment") or {}).get("issues", [])
+        resolved = repair["result"]["resolved_issues"]
+        if not any(i not in resolved and issue.get("code") == "NUMBER"
+                   and issue.get("severity") == "BLOCKING"
+                   and re.fullmatch(r"/pages/\d+/chart", issue.get("location", ""))
+                   for i, issue in enumerate(issues)):
+            return False
     if repair["request"].get("saved_repair_revalidation") == METRIC_REPAIR_REVISION:
         return False
     text = (repair.get("result") or {}).get("text")
