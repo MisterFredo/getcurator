@@ -1,0 +1,35 @@
+import json
+from utils.llm import run_llm_json
+from core.editorial.proposal_prompt import SYSTEM,ANALYSIS,FINAL
+from core.editorial.proposals import validate
+
+def call(instruction,data):
+    prompt=instruction+'\n'+json.dumps(data,ensure_ascii=False,default=str)
+    raw=run_llm_json(prompt=prompt,system_prompt=SYSTEM,profile='smart',temperature=0,operation='editorial_proposal_generation')
+    result=json.loads(raw)
+    if not isinstance(result,dict): raise ValueError('Réponse JSON invalide.')
+    return result
+
+def analyze(batch):
+    ids={c['id'] for c in batch}; notes=call(ANALYSIS,batch)['notes']; covered=set()
+    if not isinstance(notes,list): raise ValueError('Notes invalides.')
+    for n in notes:
+        refs=set(n['content_ids'])
+        if not refs or not refs<=ids or not n['statement'].strip(): raise ValueError('Note invalide.')
+        covered.update(refs)
+    if covered!=ids: raise ValueError('Couverture documentaire incomplète.')
+    return notes
+
+def generate(job,history):
+    data={'notes':job['notes'],'history':history,'language':job['language'],'formats':job['formats'],'instructions':job['instructions']}
+    if len(json.dumps(data,ensure_ascii=False))>180000: raise ValueError('Consolidation trop volumineuse : réduire le corpus sélectionné.')
+    result=call(FINAL,data)['proposals']; out=[]; seen={(p['format'],p['title'].strip().casefold()) for p in history}
+    if not isinstance(result,list): raise ValueError('Propositions invalides.')
+    for p in result:
+        p={k:p[k] for k in ('format','title','angle','rationale','arguments','missing_elements','content_ids')}
+        p.update(language=job['language'],instructions=job['instructions'],status='PENDING')
+        validate(p,job['ids'])
+        if p['format'] not in job['formats'] or not p['arguments']: raise ValueError('Format ou arguments invalides.')
+        key=(p['format'],p['title'].strip().casefold())
+        if key not in seen: out.append(p); seen.add(key)
+    return out
