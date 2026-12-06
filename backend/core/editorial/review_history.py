@@ -3,7 +3,8 @@ import re
 import unicodedata
 
 from contextlib import contextmanager
-from uuid import uuid4
+from datetime import date
+from uuid import uuid4, uuid5, NAMESPACE_URL
 
 from core.editorial.repository import PREFIX, _rows
 
@@ -35,6 +36,13 @@ def review_execution(end):
 def save_review(result, *, review_id=None):
 
     review_id = str(review_id or uuid4())
+    result = dict(result)
+    result["dossiers"] = [dict(d) for d in result["dossiers"]]
+    for dossier in result["dossiers"]:
+        dossier.pop("topic_id", None)
+    prior = read_review(result["previous_review_id"]) if result.get("previous_review_id") else None
+    same = existing_review(date.fromisoformat(result["start"]), date.fromisoformat(result["end"]))
+    _assign_topic_ids(result, review_id, prior, same)
 
     _rows(f"""
         MERGE `{TABLE}` AS target
@@ -177,11 +185,16 @@ def read_review(review_id):
     if not rows:
         return None
 
-    return {
+    review = {
         "id": str(review_id),
         "created_at": rows[0]["created_at"],
         **json.loads(rows[0]["result"]),
     }
+    if any(not d.get("topic_id") for d in review["dossiers"]):
+        prior_id = review.get("previous_review_id")
+        prior = read_review(prior_id) if prior_id and prior_id != str(review_id) else None
+        _assign_topic_ids(review, str(review_id), prior)
+    return review
 
 
 # ============================================================
@@ -219,10 +232,11 @@ def previous_review(end, available_from):
 
 def public_review(review):
 
+    from core.editorial.topic_decisions import decisions
+    statuses = decisions([d["topic_id"] for d in review["dossiers"]])
     return {
-        key: value
-        for key, value in review.items()
-        if key != "corpus_ids"
+        **{key: value for key, value in review.items() if key != "corpus_ids"},
+        "dossiers": [{**d, "decision_status": statuses.get(d["topic_id"], "PENDING")} for d in review["dossiers"]],
     }
 
 
@@ -456,3 +470,33 @@ def compare_reviews(previous, current):
         "changes": changes,
         "unmatched": unmatched,
     }
+
+def _assign_topic_ids(review, review_id, prior=None, same=None):
+    """One identity per dossier; ambiguous merges/splits require fresh review."""
+    dossiers = review["dossiers"]
+    candidates = [set() for _ in dossiers]
+    if prior:
+        for i, d in enumerate(dossiers):
+            refs = d.get("previous_refs", [])
+            for ref in refs:
+                if 1 <= ref <= len(prior["dossiers"]):
+                    candidates[i].add(prior["dossiers"][ref-1]["topic_id"])
+    if same:
+        current_contents = [_contents(d) for d in dossiers]
+        for old in same["dossiers"]:
+            index, method = _match(old, dossiers, current_contents)
+            if index is not None and method == "contents":
+                candidates[index].add(old["topic_id"])
+    counts = {}
+    for ids in candidates:
+        for topic_id in ids:
+            counts[topic_id] = counts.get(topic_id, 0) + 1
+    used = set()
+    for i, d in enumerate(dossiers):
+        ids = candidates[i]
+        inherited = next(iter(ids)) if len(ids) == 1 else None
+        topic_id = d.get("topic_id") or (inherited if inherited and counts[inherited] == 1 else None)
+        if not topic_id or topic_id in used:
+            topic_id = str(uuid5(NAMESPACE_URL, f"getcurator:weekly-topic:{review_id}:{i}"))
+        d["topic_id"] = topic_id
+        used.add(topic_id)
