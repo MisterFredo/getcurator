@@ -170,7 +170,7 @@ def update_decision(review_id: UUID, topic_id: UUID, payload: DecisionRequest):
     return review_history.public_review(review)
 
 
-from core.editorial import dossiers
+from core.editorial import dossiers, dossier_jobs
 
 class DossierUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -194,9 +194,20 @@ def dossier_action(call,*args):
 def list_dossiers(limit: int=Query(100,ge=1,le=100),offset: int=Query(0,ge=0)):
     return {"dossiers":dossier_action(dossiers.list_dossiers,limit,offset)}
 
-@router.post("/dossiers/backfill")
-def backfill_dossiers():
-    return dossier_action(dossiers.backfill)
+@router.get("/dossiers/backfill")
+def backfill_status():
+    return {"job": dossier_jobs.public(dossier_jobs.latest())}
+
+@router.post("/dossiers/backfill", status_code=202)
+def backfill_dossiers(background_tasks: BackgroundTasks):
+    try:
+        job = dossier_jobs.start()
+    except store.Busy:
+        job = dossier_jobs.latest()
+        if not job:
+            raise HTTPException(409, "Initialisation en cours, réessaie.")
+    background_tasks.add_task(dossier_jobs.run, job['id'])
+    return {"job": dossier_jobs.public(job)}
 
 @router.get("/dossiers/{dossier_id}")
 def read_dossier(dossier_id: UUID):
