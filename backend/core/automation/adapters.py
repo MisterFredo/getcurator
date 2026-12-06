@@ -1,6 +1,7 @@
 """Finite steps over existing engines. No cron calls an HTTP API."""
 import hashlib
 import json
+import os
 from datetime import date, timedelta
 from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
@@ -97,7 +98,20 @@ def editorial_day(day, state):
     state.update(status='WAITING', job_id=job_id, error='Éditorial réservé : ' + result['status'])
 
 
+def weekly_review_window(period):
+    start_week = date.fromisoformat(period)
+    available_from = date.fromisoformat(os.getenv(
+        'AUTOMATION_WEEKLY_REVIEW_AVAILABLE_FROM', '2026-10-26'))
+    end = start_week + timedelta(days=6)
+    if start_week.weekday() != 0 or available_from.weekday() != 0 or available_from > end:
+        raise ValueError('Période Weekly Review ou début de couverture invalide.')
+    return max(end - timedelta(days=27), available_from), end, available_from
+
+
 def preflight_days(kind, period):
+    if kind == 'weekly_review':
+        start, end, _ = weekly_review_window(period)
+        return [(start + timedelta(days=i)).isoformat() for i in range((end-start).days+1)]
     if kind in {'editorial', 'digests'}:
         start = date.fromisoformat(period)
         return [(start + timedelta(days=i)).isoformat() for i in range(7)]
@@ -293,3 +307,75 @@ def monthly(job, item, persist):
             raise Attention((after.get('error') or {}).get('message') or after['status'])
         else:
             item.update(status='RUNNING', message=after['status'])
+
+# ============================================================
+# WEEKLY REVIEW
+# ============================================================
+
+def _review_snapshot(start, end):
+    from core.digest.subject_preview_service import (
+        _editions, _require_complete_editorials, PreviewUnavailable,
+    )
+    end_exclusive = end + timedelta(days=1)
+    editions = _editions(start.isoformat(), end_exclusive.isoformat())
+    try:
+        coverage = _require_complete_editorials(start, end_exclusive, editions)
+    except PreviewUnavailable as exc:
+        raise Waiting(str(exc)) from exc
+    # Include the actual stored topics and contents, not only their IDs.
+    snapshot = sorted(((row['day'], row['universe_id'],
+                        json.loads(row['contents']), json.loads(row['result']))
+                       for row in editions), key=lambda row: (row[0], row[1]))
+    fingerprint = hashlib.sha256(json.dumps(
+        snapshot, sort_keys=True, ensure_ascii=False,
+        separators=(',', ':')).encode()).hexdigest()
+    return fingerprint, coverage
+
+
+def weekly_review(job, item, persist):
+    from core.editorial import review_history as history
+    from core.editorial.weekly_review import build_weekly_review
+
+    start, end, available_from = weekly_review_window(job['period'])
+    with history.review_execution(end) as lease:
+        # Recover an interrupted submission by its exact persisted ID.
+        if item.get('uncertain_submission'):
+            saved = history.read_review(item['review_id']) if item.get('review_id') else None
+            if not saved:
+                raise Attention('Interruption pendant la Weekly Review ; aucun résultat enregistré. Vérifier avant toute nouvelle génération.')
+            item.pop('uncertain_submission', None)
+            item.update(status='DONE', review_id=saved['id'], reused=True)
+            return
+
+        fingerprint, coverage = _review_snapshot(start, end)
+        review_id = str(uuid5(NAMESPACE_URL, job['id'] + '/' + fingerprint))
+        saved = history.read_review(review_id)
+        if not saved:
+            candidate = history.existing_review(start, end)
+            if candidate and candidate.get('editorial_fingerprint') == fingerprint:
+                saved = candidate
+        if saved:
+            item.update(status='DONE', review_id=saved['id'], reused=True,
+                        editorial_fingerprint=fingerprint, coverage=coverage)
+            return
+
+        previous = history.previous_review(end, available_from)
+        item.update(status='SUBMITTING', uncertain_submission=True,
+                    review_id=review_id, editorial_fingerprint=fingerprint,
+                    coverage=coverage)
+        persist()
+        result = build_weekly_review(end, available_from, previous)
+        # Do not certify a review if its inputs changed during generation.
+        lease.check()
+        try:
+            after, _ = _review_snapshot(start, end)
+        except Waiting as exc:
+            raise Attention('Corpus modifié pendant la Weekly Review ; vérifier avant régénération.') from exc
+        if after != fingerprint:
+            raise Attention('Corpus modifié pendant la Weekly Review ; vérifier avant régénération.')
+        result['editorial_fingerprint'] = fingerprint
+        result['editorial_coverage'] = coverage
+        saved = history.save_review(result, review_id=review_id)
+        item.pop('uncertain_submission', None)
+        item.update(status='DONE', review_id=saved['id'], reused=False,
+                    presentation_url='/admin/survey/opportunities')
