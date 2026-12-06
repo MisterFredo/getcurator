@@ -37,4 +37,7 @@ def set_decision(review, topic_id, status, reason=None):
                 VALUES(S.topic,S.review_id,S.title,S.status,S.reason,CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())
         """, {"topic": topic_id, "review": review["id"], "title": dossier["title"],
                 "status": status, "reason": reason or ""})
+        if status == "RETAINED":
+            from core.editorial.dossiers import retain
+            retain(review, dossier)
     return status
