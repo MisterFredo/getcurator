@@ -187,7 +187,7 @@ export default function WeeklyReviewPage() {
   const change = selectedIndex === undefined ? undefined : comparison?.changes[selectedIndex];
   const windowStart = target && availableFrom ? (shift(target,-27)>availableFrom ? shift(target,-27):availableFrom) : "";
   return <div className="space-y-5 text-slate-900">
-    <Link href="/admin/editorial" className="text-sm text-ratecard-blue underline">← Editorial</Link>
+    <Link href="/admin/survey" className="text-sm text-ratecard-blue underline">← Retour à Survey</Link>
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Opportunités d’analyse</h1><p className="text-sm text-slate-500">Dossiers détectés sur quatre semaines glissantes</p></div><button className={button} disabled={busy} onClick={()=>void act(async()=>{const items=await loadHistory(); if(items[0]) display(await api.get(`${path}/${encodeURIComponent(items[0].id)}`));})}>Actualiser</button></header>
     <section className={panel}>
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Dernière semaine terminée {target && `· ${formatDay(target)}`}</h2><p className="text-sm text-slate-600">{windowStart && `Fenêtre prévue : ${formatDay(windowStart)} – ${formatDay(target)}. `}Générer après la fin du Cron Editorial.</p></div><button className={primary} disabled={busy||!target||!availableFrom} onClick={()=>void generate(target)}>{latest?.end===target && offset===0 ? "Régénérer la revue" : "Générer la revue"}</button></div>
