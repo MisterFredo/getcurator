@@ -168,3 +168,44 @@ def update_decision(review_id: UUID, topic_id: UUID, payload: DecisionRequest):
     except store.Busy as exc:
         raise HTTPException(409, "Décision en cours, réessaie.") from exc
     return review_history.public_review(review)
+
+
+from core.editorial import dossiers
+
+class DossierUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1,max_length=500)
+    description: str = Field(default="",max_length=20000)
+    angle: str = Field(default="",max_length=20000)
+    status: Literal["ACTIVE","PAUSED","ARCHIVED"]
+
+class DossierContentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["SELECTED","DISMISSED"]
+
+
+def dossier_action(call,*args):
+    try:
+        return action(call,*args)
+    except store.Busy as exc:
+        raise HTTPException(409,"Dossier en cours de modification. Réessaie.") from exc
+
+@router.get("/dossiers")
+def list_dossiers(limit: int=Query(100,ge=1,le=100),offset: int=Query(0,ge=0)):
+    return {"dossiers":dossier_action(dossiers.list_dossiers,limit,offset)}
+
+@router.post("/dossiers/backfill")
+def backfill_dossiers():
+    return dossier_action(dossiers.backfill)
+
+@router.get("/dossiers/{dossier_id}")
+def read_dossier(dossier_id: UUID):
+    return dossier_action(dossiers.read_dossier,str(dossier_id))
+
+@router.post("/dossiers/{dossier_id}")
+def update_dossier(dossier_id: UUID,payload: DossierUpdate):
+    return dossier_action(dossiers.update,str(dossier_id),payload.title,payload.description,payload.angle,payload.status)
+
+@router.post("/dossiers/{dossier_id}/contents/{content_id}")
+def update_dossier_content(dossier_id: UUID,content_id: UUID,payload: DossierContentUpdate):
+    return dossier_action(dossiers.change_content,str(dossier_id),str(content_id),payload.status)
