@@ -110,7 +110,8 @@ def weekly_review_window(period):
 
 def preflight_days(kind, period):
     if kind == 'weekly_review':
-        start, end, _ = weekly_review_window(period)
+        _, end, _ = weekly_review_window(period)
+        start = end - timedelta(days=6)
         return [(start + timedelta(days=i)).isoformat() for i in range((end-start).days+1)]
     if kind in {'editorial', 'digests'}:
         start = date.fromisoformat(period)
@@ -319,7 +320,13 @@ def _review_snapshot(start, end):
     end_exclusive = end + timedelta(days=1)
     editions = _editions(start.isoformat(), end_exclusive.isoformat())
     try:
-        coverage = _require_complete_editorials(start, end_exclusive, editions)
+        control_start = max(start, end - timedelta(days=6))
+        coverage = _require_complete_editorials(control_start, end_exclusive, editions)
+        coverage.update({
+            "analysis_start": start.isoformat(),
+            "analysis_end": end.isoformat(),
+            "historical_policy": "reuse_completed_editorials_without_library_recheck",
+        })
     except PreviewUnavailable as exc:
         raise Waiting(str(exc)) from exc
     # Include the actual stored topics and contents, not only their IDs.
