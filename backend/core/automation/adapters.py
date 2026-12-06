@@ -110,9 +110,8 @@ def weekly_review_window(period):
 
 def preflight_days(kind, period):
     if kind == 'weekly_review':
-        _, end, _ = weekly_review_window(period)
-        start = end - timedelta(days=6)
-        return [(start + timedelta(days=i)).isoformat() for i in range((end-start).days+1)]
+        # Editorial is produced independently; never regenerate it here.
+        return []
     if kind in {'editorial', 'digests'}:
         start = date.fromisoformat(period)
         return [(start + timedelta(days=i)).isoformat() for i in range(7)]
@@ -314,25 +313,37 @@ def monthly(job, item, persist):
 # ============================================================
 
 def _review_snapshot(start, end):
-    from core.digest.subject_preview_service import (
-        _editions, _require_complete_editorials, PreviewUnavailable,
-    )
+    from core.digest.subject_preview_service import _editions
+
     end_exclusive = end + timedelta(days=1)
     editions = _editions(start.isoformat(), end_exclusive.isoformat())
-    try:
-        control_start = max(start, end - timedelta(days=6))
-        coverage = _require_complete_editorials(control_start, end_exclusive, editions)
-        coverage.update({
-            "analysis_start": start.isoformat(),
-            "analysis_end": end.isoformat(),
-            "historical_policy": "reuse_completed_editorials_without_library_recheck",
-        })
-    except PreviewUnavailable as exc:
-        raise Waiting(str(exc)) from exc
-    # Include the actual stored topics and contents, not only their IDs.
-    snapshot = sorted(((row['day'], row['universe_id'],
-                        json.loads(row['contents']), json.loads(row['result']))
-                       for row in editions), key=lambda row: (row[0], row[1]))
+    if not editions:
+        raise Waiting("Aucun Editorial terminé disponible pour cette période.")
+
+    snapshot = []
+    for row in editions:
+        try:
+            contents = json.loads(row['contents'])
+            result = json.loads(row['result'])
+            if not isinstance(contents, list) or not isinstance(result, dict):
+                raise ValueError("Structure Editorial invalide")
+            if not isinstance(result.get('topics'), list):
+                raise ValueError("Sujets Editorial absents")
+        except (ValueError, TypeError, KeyError) as exc:
+            raise Waiting(f"Editorial inexploitable : {row['day']} / {row['universe_id']}") from exc
+        snapshot.append((row['day'], row['universe_id'], contents, result))
+    snapshot.sort(key=lambda row: (row[0], row[1]))
+    covered_days = {row[0] for row in snapshot}
+    expected_days = [(start + timedelta(days=i)).isoformat()
+                     for i in range((end-start).days+1)]
+    coverage = {
+        'analysis_start': start.isoformat(),
+        'analysis_end': end.isoformat(),
+        'basis': 'completed_editorial_snapshots_only',
+        'library_recheck': False,
+        'edition_count': len(snapshot),
+        'days_without_editions': [day for day in expected_days if day not in covered_days],
+    }
     fingerprint = hashlib.sha256(json.dumps(
         snapshot, sort_keys=True, ensure_ascii=False,
         separators=(',', ':')).encode()).hexdigest()
