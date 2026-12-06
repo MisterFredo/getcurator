@@ -21,6 +21,10 @@ def launch(kind, period=None):
 def initialize(job):
     from core.automation.adapters import active_profiles, preflight_days
     if job['initialized']:
+        # Migrate existing weekly-review lots without regenerating historical days.
+        if job['kind'] == 'weekly_review' and job['status'] != 'COMPLETE':
+            days = preflight_days(job['kind'], job['period'])
+            job['preflight'] = {day: job['preflight'].get(day, {'status': 'PENDING'}) for day in days}
         return
     if job['kind'] in {'digests', 'monthly'}:
         profiles = active_profiles()
