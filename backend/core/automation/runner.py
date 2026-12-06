@@ -28,6 +28,9 @@ def initialize(job):
                          'status': 'PENDING', 'attempts': 0} for profile in profiles]
     elif job['kind'] in {'web', 'brightdata'}:
         job['items'] = [{'id': 'collection', 'name': 'Collecte', 'status': 'PENDING', 'attempts': 0}]
+    elif job['kind'] == 'weekly_review':
+        job['items'] = [{'id': 'weekly_review', 'name': 'Opportunités d’analyse',
+                         'status': 'PENDING', 'attempts': 0}]
     job['preflight'] = {day: {'status': 'PENDING'} for day in preflight_days(job['kind'], job['period'])}
     job['initialized'] = True
 
@@ -42,7 +45,8 @@ def schedule_due(at=None):
         activation = {'activated_at': (at - timedelta(minutes=15)).isoformat(), 'cursors': {}}
         store.write('schedule.json', activation, create=True)
     for kind in calendar.KINDS:
-        if os.getenv('AUTOMATION_' + kind.upper() + '_ENABLED', 'true').lower() != 'true':
+        default_enabled = 'false' if kind == 'weekly_review' else 'true'
+        if os.getenv('AUTOMATION_' + kind.upper() + '_ENABLED', default_enabled).lower() != 'true':
             continue
         cursor = datetime.fromisoformat(activation['cursors'].get(kind) or activation['activated_at'])
         if at < cursor:
@@ -142,6 +146,7 @@ def turn(job, lease):
             if job['kind'] in {'web', 'brightdata'}: adapters.discovery(job, item)
             elif job['kind'] == 'digests': adapters.digest(job, item, persist)
             elif job['kind'] == 'monthly': adapters.monthly(job, item, persist)
+            elif job['kind'] == 'weekly_review': adapters.weekly_review(job, item, persist)
             item.pop('error', None)
             item['attempts'] = 0
             _next(item, 10)
