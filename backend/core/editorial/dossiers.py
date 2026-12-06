@@ -66,10 +66,19 @@ def enrich(review, topic):
         lease.check()
         corpus.merge_contents(id,[c['id'] for c in topic['contents']],review['id'])
         lease.check()
-        _rows(f'''UPDATE `{TABLE}` D SET ID_LAST_REVIEW=IF(
-          COALESCE((SELECT WEEK_END FROM `{REVIEWS}` WHERE REVIEW_ID=D.ID_LAST_REVIEW LIMIT 1),DATE '1900-01-01') <= DATE(@end),@review,D.ID_LAST_REVIEW),
-          LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP()
-          WHERE ID_DOSSIER=@id AND STATUS='ACTIVE' ''', {'id':id,'review':review['id'],'end':review['end']})
+        _rows(f'''UPDATE `{TABLE}` D
+          SET ID_LAST_REVIEW=IF(S.last_end <= DATE(@end),@review,D.ID_LAST_REVIEW),
+              LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP()
+          FROM (
+            SELECT X.ID_DOSSIER,
+              COALESCE(MAX(R.WEEK_END),DATE '1900-01-01') AS last_end
+            FROM `{TABLE}` X
+            LEFT JOIN `{REVIEWS}` R ON R.REVIEW_ID=X.ID_LAST_REVIEW
+            WHERE X.ID_DOSSIER=@id
+            GROUP BY X.ID_DOSSIER
+          ) S
+          WHERE D.ID_DOSSIER=S.ID_DOSSIER AND D.ID_DOSSIER=@id
+            AND D.STATUS='ACTIVE' ''', {'id':id,'review':review['id'],'end':review['end']})
 
 
 def sync_review(review):
