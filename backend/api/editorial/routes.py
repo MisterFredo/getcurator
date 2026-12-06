@@ -12,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.editorial import repository, service
 from core.editorial import review_history
 from core.editorial.weekly_review import ReviewUnavailable, build_weekly_review
+from core.automation import store
+from core.automation.adapters import (
+    _review_snapshot,
+    Waiting,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,19 +115,133 @@ def recover_daily_edition(edition_id: UUID, payload: RecoverRequest):
 
 
 @router.post("/weekly-reviews")
-def weekly_review(request: WeeklyReviewRequest):
-    if request.week_end.weekday() != 6 or request.available_from.weekday() != 0:
-        raise HTTPException(422, "Choisis un dimanche de clôture et un lundi de début de couverture.")
-    if request.available_from > request.week_end:
-        raise HTTPException(422, "Le début de couverture doit précéder la fin de semaine.")
-    if request.week_end >= datetime.now(ZoneInfo("Europe/Paris")).date():
-        raise HTTPException(422, "La semaine sélectionnée n’est pas terminée.")
+def create_weekly_review(payload: WeeklyReviewRequest):
+
+    end = payload.week_end
+    available_from = payload.available_from
+
+    today = datetime.now(
+        ZoneInfo("Europe/Paris")
+    ).date()
+
+    if end.weekday() != 6 or available_from.weekday() != 0:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Choisis un dimanche de clôture "
+                "et un lundi de début de couverture."
+            ),
+        )
+
+    if available_from > end:
+        raise HTTPException(
+            status_code=422,
+            detail="Période de couverture invalide.",
+        )
+
+    if end >= today:
+        raise HTTPException(
+            status_code=422,
+            detail="La semaine sélectionnée n’est pas terminée.",
+        )
+
+    from datetime import timedelta
+
+    start = max(
+        end - timedelta(days=27),
+        available_from,
+    )
+
     try:
-        previous = review_history.previous_review(request.week_end, request.available_from)
-        review = build_weekly_review(request.week_end, request.available_from, previous)
-        return review_history.public_review(review_history.save_review(review))
+
+        with review_history.review_execution(end) as lease:
+
+            # 1. Contrôle de couverture et empreinte initiale
+
+            fingerprint, coverage = _review_snapshot(
+                start,
+                end,
+            )
+
+            # 2. Chargement de la revue précédente
+
+            previous = review_history.previous_review(
+                end,
+                available_from,
+            )
+
+            # 3. Génération
+
+            result = build_weekly_review(
+                end,
+                available_from,
+                previous,
+            )
+
+            # 4. Vérification du verrou
+
+            lease.check()
+
+            # 5. Vérification de la stabilité du corpus
+
+            after, _ = _review_snapshot(
+                start,
+                end,
+            )
+
+            if after != fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Le corpus Editorial a changé "
+                        "pendant la génération. "
+                        "Vérifie la couverture avant de relancer."
+                    ),
+                )
+
+            # 6. Métadonnées documentaires
+
+            result["editorial_fingerprint"] = fingerprint
+            result["editorial_coverage"] = coverage
+
+            # 7. Enregistrement d'une nouvelle version
+
+            lease.check()
+
+            saved = review_history.save_review(result)
+
+            return review_history.public_review(saved)
+
+    except store.Busy as exc:
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Une Weekly Review est déjà en cours "
+                "pour cette période ou le verrou a été perdu."
+            ),
+        ) from exc
+
+    except Waiting as exc:
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        ) from exc
+
     except ReviewUnavailable as exc:
-        raise HTTPException(502, str(exc)) from exc
+
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        ) from exc
+
+    except APIError as exc:
+
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/weekly-reviews")
