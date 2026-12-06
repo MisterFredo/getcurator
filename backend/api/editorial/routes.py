@@ -220,3 +220,42 @@ def update_dossier(dossier_id: UUID,payload: DossierUpdate):
 @router.post("/dossiers/{dossier_id}/contents/{content_id}")
 def update_dossier_content(dossier_id: UUID,content_id: UUID,payload: DossierContentUpdate):
     return dossier_action(dossiers.change_content,str(dossier_id),str(content_id),payload.status)
+
+from core.editorial import proposals, proposal_jobs
+
+class ProposalInput(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    format: Literal['STUDY','ARTICLE','POST']
+    language: Literal['FR','EN']
+    title: str=Field(min_length=1,max_length=500)
+    angle: str=''
+    rationale: str=''
+    arguments: list[dict]=Field(default_factory=list)
+    missing_elements: list[str]=Field(default_factory=list)
+    instructions: str=''
+    content_ids: list[str]
+    status: Literal['PENDING','RETAINED','DISMISSED']='PENDING'
+
+class ProposalGenerationInput(BaseModel):
+    language: Literal['FR','EN']='FR'
+    formats: list[Literal['STUDY','ARTICLE','POST']]=Field(min_length=1,max_length=3)
+    instructions: str=Field(default='',max_length=10000)
+
+@router.get('/dossiers/{dossier_id}/proposals')
+def get_proposals(dossier_id: UUID):
+    return {'proposals':proposals.list_proposals(str(dossier_id)),'job':proposal_jobs.public(proposal_jobs.latest(str(dossier_id)))}
+
+@router.post('/dossiers/{dossier_id}/proposals')
+def create_proposal(dossier_id: UUID,payload: ProposalInput):
+    return {'proposals':dossier_action(proposals.edit,str(dossier_id),payload.model_dump())}
+
+@router.post('/dossiers/{dossier_id}/proposals/generate',status_code=202)
+def generate_proposals(dossier_id: UUID,payload: ProposalGenerationInput,background_tasks: BackgroundTasks):
+    d=str(dossier_id)
+    job=dossier_action(proposal_jobs.start,d,payload.language,payload.formats,payload.instructions)
+    background_tasks.add_task(proposal_jobs.run,d,job['id'])
+    return {'job':proposal_jobs.public(job)}
+
+@router.post('/dossiers/{dossier_id}/proposals/{proposal_id}')
+def edit_proposal(dossier_id: UUID,proposal_id: UUID,payload: ProposalInput):
+    return {'proposals':dossier_action(proposals.edit,str(dossier_id),payload.model_dump(),str(proposal_id))}
