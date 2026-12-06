@@ -280,7 +280,7 @@ export default function EditorialPage() {
     <div className="space-y-5 text-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Editorial</h1>
-        <Link href="/admin/editorial/weekly-review" className={button}>Sujets à approfondir</Link>
+        <Link href="/admin/survey/opportunities" className={button}>Sujets à approfondir</Link>
       </div>
       <section className={panel}>
         <div className="flex flex-wrap items-end gap-3">
