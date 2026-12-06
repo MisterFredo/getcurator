@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
 type Dossier = {
@@ -19,6 +19,7 @@ type Dossier = {
 };
 
 type Review = {
+  previous_review_id?: string | null;
   previous_review_end?: string | null;
   id: string;
   start: string;
@@ -67,53 +68,6 @@ function statusLabel(status: Dossier["status"]) {
   return { ready: "Prêt pour analyse", watch: "À suivre", new: "Nouveau signal" }[status];
 }
 
-function ComparisonPanel({ comparison }: { comparison: Comparison }) {
-  return (
-    <section className="space-y-3 rounded-lg border bg-white p-4">
-      <h2 className="font-semibold">Évolution des dossiers</h2>
-      <p className="text-sm text-slate-600">
-        Rapprochement automatique par contenus communs et similarité des titres. Les rapprochements par titre seul restent à vérifier.
-      </p>
-      <ul className="divide-y">
-        {comparison.changes.map((item, index) => (
-          <li key={index} className="space-y-1 py-3 text-sm">
-            <p><strong>{item.title}</strong> · {changeLabels[item.kind]} · {statusLabel(item.status)}</p>
-            {!!item.previous.length && <p className="text-slate-600">
-              Avant : {item.previous.map(old => old.title + " (" + statusLabel(old.status)
-                + (old.match === "title" ? ", titre seulement" : "") + ")").join(" · ")}
-            </p>}
-            <p>{item.development}</p>
-            {!!item.previous.length && <p className="text-xs text-slate-600">
-              {item.added.length} contenus rattachés · {item.removed_from_dossier} retirés du dossier
-            </p>}
-            {!!item.previous.length && !!item.added.length && <details className="text-xs">
-              <summary className="cursor-pointer text-ratecard-blue">Voir les contenus rattachés</summary>
-              <ul className="mt-1 space-y-1">
-                {item.added.map(content => <li key={content.id}>
-                  <Link className="underline" href={"/admin/content/edit/" + encodeURIComponent(content.id)}>
-                    {content.title || "Ouvrir le contenu"}
-                  </Link>
-                  {" · "}{content.new_to_window ? "Nouveau dans le corpus" : "Déjà présent dans le corpus"}
-                </li>)}
-              </ul>
-            </details>}
-          </li>
-        ))}
-      </ul>
-      {!!comparison.unmatched.length && <>
-        <h3 className="font-semibold">Sans correspondance confirmée</h3>
-        <ul className="space-y-2 text-sm">
-          {comparison.unmatched.map((item, index) => <li key={index}>
-            <strong>{item.title}</strong> · {statusLabel(item.status)} · {item.still_in_corpus} contenus encore dans le corpus
-            {" · "}{item.outside_current_corpus} absents du corpus actuel
-            {item.match === "ambiguous" && " · Plusieurs correspondances possibles"}
-          </li>)}
-        </ul>
-      </>}
-    </section>
-  );
-}
-
 function sourceUrl(value?: string | null) {
   try {
     const url = new URL(value ?? "");
@@ -123,191 +77,136 @@ function sourceUrl(value?: string | null) {
   }
 }
 
-function ReviewPanel({ review }: { review: Review }) {
-  return (
-    <section className="space-y-5">
-      <header className="space-y-1 rounded-lg border bg-slate-50 p-4">
-        <h2 className="font-semibold">Revue arrêtée au {review.end}</h2>
-        <p className="text-sm text-slate-700">
-          {review.start} → {review.end} · {review.weeks}/4 semaines dans la fenêtre · {review.edition_count} Éditos · {review.topic_count} candidats
-        </p>
-        {review.previous_review_end && (
-          <p className="text-sm text-slate-600">Reprise des dossiers de la revue du {review.previous_review_end}.</p>
-        )}
-        {!!review.days_without_editions.length && (
-          <p className="text-sm text-amber-800">Aucun Édito terminé le : {review.days_without_editions.join(", ")}.</p>
-        )}
-      </header>
-      {!review.dossiers.length && <p className="text-sm text-slate-600">Aucun dossier proposé sur cette période.</p>}
-      {categories.map(category => {
-        const dossiers = review.dossiers.filter(dossier => dossier.status === category.id);
-        if (!dossiers.length) return null;
-        return (
-          <section key={category.id} className="space-y-3">
-            <h3 className="font-semibold">{category.label}</h3>
-            {dossiers.map((dossier, index) => (
-              <article key={index} className="space-y-2 rounded-lg border bg-white p-4">
-                <h4 className="text-lg font-semibold text-ratecard-blue">{dossier.title}</h4>
-                {dossier.carried_forward && (
-                  <p className="text-xs text-amber-800">Dossier conservé · enrichissement à confirmer</p>
-                )}
-                <p className="text-xs text-slate-600">
-                  {dossier.content_count} contenus distincts · {dossier.domain_count} domaines visibles
-                </p>
-                <ul className="flex flex-wrap gap-2 text-xs">
-                  {dossier.weeks.map(week => (
-                    <li key={week.start} className="rounded bg-slate-100 px-2 py-1">
-                      Sem. du {week.start} · {week.count}
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-sm"><strong>Cette semaine</strong> · {dossier.development}</p>
-                {!!dossier.angle && <p className="rounded bg-slate-50 p-2 text-sm"><strong>Angle proposé</strong> · {dossier.angle}</p>}
-                {!!dossier.evidence && <p className="text-sm"><strong>Matière disponible</strong> · {dossier.evidence}</p>}
-                {!!dossier.missing && <p className="text-sm"><strong>À vérifier</strong> · {dossier.missing}</p>}
-                <details className="text-sm">
-                  <summary className="cursor-pointer text-ratecard-blue">Voir les contenus associés</summary>
-                  <ul className="mt-2 space-y-1">
-                    {dossier.contents.map(content => {
-                      const url = sourceUrl(content.source_url);
-                      return (
-                        <li key={content.id}>
-                          <Link className="underline" href={"/admin/content/edit/" + encodeURIComponent(content.id)}>
-                            {content.title || "Ouvrir le contenu"}
-                          </Link>
-                          {url && <a className="ml-2 underline" href={url} target="_blank" rel="noopener noreferrer">Source ↗</a>}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
-              </article>
-            ))}
-          </section>
-        );
-      })}
-    </section>
-  );
+const path = "/editorial/weekly-reviews";
+const button = "rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50";
+const primary = "rounded-lg bg-ratecard-blue px-4 py-2 text-sm text-white disabled:opacity-50";
+const panel = "rounded-xl border border-slate-200 bg-white p-4";
+const statusColors = { ready: "bg-emerald-50 text-emerald-800", watch: "bg-amber-50 text-amber-800", new: "bg-blue-50 text-blue-800" };
+const message = (error: unknown) => error instanceof Error ? error.message : "Une erreur est survenue.";
+function shift(day: string, n: number) {
+  const d = new Date(day + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
-
+function lastSunday() {
+  const parts = new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit"}).formatToParts(new Date());
+  const part = (type: string) => parts.find(p => p.type === type)?.value;
+  const today = `${part("year")}-${part("month")}-${part("day")}`;
+  return shift(today, -(new Date(today + "T00:00:00Z").getUTCDay() || 7));
+}
+function formatDay(day: string) {
+  return new Intl.DateTimeFormat("fr-FR", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"}).format(new Date(day + "T00:00:00Z"));
+}
+function Bars({weeks}: {weeks: Dossier["weeks"]}) {
+  const max = Math.max(1, ...weeks.map(w => w.count));
+  return <div className="flex items-end gap-2" aria-label="Nombre de contenus par semaine">
+    {weeks.map((w,i) => <div key={w.start} className="flex min-w-8 flex-1 flex-col items-center gap-1 text-xs">
+      <span>{w.count}</span><div className="flex h-12 w-full items-end justify-center"><div className={`w-full max-w-12 rounded-t ${i === weeks.length-1 ? "bg-ratecard-blue" : "bg-slate-300"}`} style={{height: `${Math.max(3, w.count/max*100)}%`}} /></div>
+      <span className="text-slate-500">{w.start.slice(8)}/{w.start.slice(5,7)}</span>
+    </div>)}
+  </div>;
+}
 export default function WeeklyReviewPage() {
-  const [weekEnd, setWeekEnd] = useState("2026-11-15");
-  const [availableFrom, setAvailableFrom] = useState("2026-10-26");
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [previousId, setPreviousId] = useState("");
-  const [currentId, setCurrentId] = useState("");
-  const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [historyPage, setHistoryPage] = useState(0);
-
+  const [history,setHistory] = useState<HistoryEntry[]>([]);
+  const [review,setReview] = useState<Review>();
+  const [comparison,setComparison] = useState<Comparison>();
+  const [comparisonError,setComparisonError] = useState("");
+  const [busy,setBusy] = useState(true);
+  const [error,setError] = useState("");
+  const [notice,setNotice] = useState("");
+  const [target,setTarget] = useState("");
+  const [weekEnd,setWeekEnd] = useState("");
+  const [availableFrom,setAvailableFrom] = useState("2026-10-26");
+  const [filter,setFilter] = useState<"all"|Dossier["status"]>("all");
+  const [search,setSearch] = useState("");
+  const [selected,setSelected] = useState(0);
+  const [offset,setOffset] = useState(0);
+  const [hasMore,setHasMore] = useState(false);
+  const lock = useRef(false);
+  const request = useRef(0);
+  function display(next: Review) {
+    setReview(next); setFilter("all"); setSearch("");
+    const first = next.dossiers.findIndex(d => d.status === "ready");
+    setSelected(first < 0 ? 0 : first);
+  }
+  async function loadHistory(pageOffset = 0) {
+    const result = await api.get(`${path}?limit=50&offset=${pageOffset}`);
+    const items = result.reviews as HistoryEntry[];
+    setHistory(items); setOffset(pageOffset); setHasMore(items.length === 50);
+    return items;
+  }
   useEffect(() => {
     let active = true;
-    api.get("/editorial/weekly-reviews?limit=50&offset=" + historyPage * 50)
-      .then(result => { if (active) setHistory(result.reviews); })
-      .catch(error => {
-        if (active) setErrors(current => [...current, error instanceof Error ? error.message : "Historique indisponible."]);
-      });
-    return () => { active = false; };
-  }, [historyPage]);
-
-  async function perform(action: () => Promise<void>) {
-    setLoading(true);
-    setErrors([]);
-    setComparison(null);
-    try {
-      await action();
-    } catch (error) {
-      setErrors([error instanceof Error ? error.message : "Revue indisponible."]);
-    } finally {
-      setLoading(false);
+    const end = lastSunday(); setTarget(end); setWeekEnd(end);
+    async function init() {
+      try {
+        const result = await api.get(`${path}?limit=50&offset=0`);
+        if (!active) return;
+        const items = result.reviews as HistoryEntry[];
+        setHistory(items); setHasMore(items.length === 50);
+        if (items[0]) {
+          const next: Review = await api.get(`${path}/${encodeURIComponent(items[0].id)}`);
+          if (active) display(next);
+        }
+      } catch (e) { if (active) setError(message(e)); }
+      finally { if (active) setBusy(false); }
     }
+    void init(); return () => {active = false;};
+  }, []);
+  useEffect(() => {
+    const token = ++request.current;
+    setComparison(undefined); setComparisonError("");
+    if (!review?.previous_review_id) return;
+    const params = new URLSearchParams({previous_id:review.previous_review_id,current_id:review.id});
+    void api.get(`${path}/compare?${params}`).then(result => {
+      if (request.current === token) setComparison(result as Comparison);
+    }).catch(e => {if (request.current === token) setComparisonError(message(e));});
+    return () => {request.current++;};
+  }, [review?.id, review?.previous_review_id]);
+  async function act(fn: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError(""); setNotice("");
+    try {await fn();} catch(e) {setError(message(e));}
+    finally {lock.current = false; setBusy(false);}
   }
-
-  const reviewPath = "/editorial/weekly-reviews";
-
-  async function run() {
-    await perform(async () => {
-      const review: Review = await api.post(reviewPath, { week_end: weekEnd, available_from: availableFrom });
-      setReviews([review]);
-      const result = await api.get(reviewPath + "?limit=50");
-      setHistoryPage(0);
-      setHistory(result.reviews);
-      setCurrentId(review.id);
-      setPreviousId(result.reviews.find((item: HistoryEntry) => item.end < review.end)?.id ?? "");
+  async function generate(end: string) {
+    if (!end || !availableFrom || availableFrom > end || new Date(end+"T00:00:00Z").getUTCDay() !== 0 || new Date(availableFrom+"T00:00:00Z").getUTCDay() !== 1 || end > target) {
+      setError("Choisis un dimanche terminé et un lundi de début de couverture antérieur."); return;
+    }
+    await act(async () => {
+      const next: Review = await api.post(path,{week_end:end,available_from:availableFrom});
+      display(next); setNotice("Revue enregistrée.");
+      try {await loadHistory();} catch(e) {setError("Revue enregistrée, historique non actualisé : " + message(e));}
     });
   }
-
-  async function open() {
-    await perform(async () => {
-      const review: Review = await api.get(reviewPath + "/" + encodeURIComponent(currentId));
-      setReviews([review]);
-    });
-  }
-
-  async function compare() {
-    await perform(async () => {
-      const params = new URLSearchParams({ previous_id: previousId, current_id: currentId });
-      const [result, previous, current] = await Promise.all([
-        api.get(reviewPath + "/compare?" + params.toString()),
-        api.get(reviewPath + "/" + encodeURIComponent(previousId)),
-        api.get(reviewPath + "/" + encodeURIComponent(currentId)),
-      ]);
-      setComparison(result);
-      setReviews([previous, current]);
-    });
-  }
-
-  return (
-    <div className="space-y-6">
-      <Link href="/admin/editorial" className="text-sm text-ratecard-blue underline">Retour à Editorial</Link>
-      <h1 className="text-2xl font-semibold">Sujets à approfondir</h1>
-      <fieldset disabled={loading} className="flex flex-wrap items-end gap-4 rounded-lg border bg-white p-4">
-        <label className="grid gap-1 text-sm">
-          Dimanche de clôture
-          <input type="date" value={weekEnd} onChange={e => setWeekEnd(e.target.value)} className="rounded border px-3 py-2" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Premier lundi couvert
-          <input type="date" value={availableFrom} onChange={e => setAvailableFrom(e.target.value)} className="rounded border px-3 py-2" />
-        </label>
-        <button type="button" disabled={!weekEnd || !availableFrom} onClick={() => void run()}
-          className="rounded bg-ratecard-blue px-4 py-2 text-sm text-white disabled:opacity-50">Lancer et enregistrer la revue</button>
-      </fieldset>
-      <fieldset disabled={loading} className="space-y-3 rounded-lg border bg-white p-4">
-        <legend className="px-2 font-semibold">Historique des revues</legend>
-        <div className="flex flex-wrap items-end gap-3">
-          {[
-            { label: "Revue de référence", value: previousId, change: setPreviousId },
-            { label: "Revue à ouvrir ou comparer", value: currentId, change: setCurrentId },
-          ].map(field => (
-            <label key={field.label} className="grid gap-1 text-sm">
-              {field.label}
-              <select className="rounded border px-3 py-2" value={field.value} onChange={event => field.change(event.target.value)}>
-                <option value="">Choisir une revue</option>
-                {history.map(item => <option key={item.id} value={item.id}>
-                  {item.end} · {item.dossier_count} dossiers · {item.created_at.slice(0, 19)}
-                </option>)}
-              </select>
-            </label>
-          ))}
-          <button type="button" disabled={!currentId} onClick={() => void open()}
-            className="rounded border px-4 py-2 text-sm disabled:opacity-50">Ouvrir</button>
-          <button type="button" disabled={!currentId || !previousId || previousId === currentId} onClick={() => void compare()}
-            className="rounded border px-4 py-2 text-sm disabled:opacity-50">Comparer les revues</button>
-        </div>
-        <div className="flex gap-3 text-xs">
-          <button type="button" disabled={!historyPage} onClick={() => setHistoryPage(page => page - 1)}>Page précédente</button>
-          <button type="button" disabled={history.length < 50} onClick={() => setHistoryPage(page => page + 1)}>Page suivante</button>
-        </div>
-      </fieldset>
-      {loading && <p role="status" className="text-sm text-slate-600">Revue en cours…</p>}
-      {errors.map(error => <p key={error} role="alert" className="text-sm text-red-700">{error}</p>)}
-      {comparison && <ComparisonPanel comparison={comparison} />}
-      <div className={reviews.length > 1 ? "grid items-start gap-5 xl:grid-cols-2" : "space-y-5"}>
-        {reviews.map(review => <ReviewPanel key={review.end} review={review} />)}
+  const latest = history[0];
+  const rows = (review?.dossiers ?? []).map((d,index)=>({d,index})).filter(({d}) => (filter === "all" || d.status === filter) && `${d.title} ${d.angle} ${d.development}`.toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr"))).sort((a,b)=>categories.findIndex(c=>c.id===a.d.status)-categories.findIndex(c=>c.id===b.d.status));
+  const selectedIndex = rows.some(r=>r.index===selected) ? selected : rows[0]?.index;
+  const dossier = selectedIndex === undefined ? undefined : review?.dossiers[selectedIndex];
+  // The comparison endpoint emits changes in current dossier order.
+  const change = selectedIndex === undefined ? undefined : comparison?.changes[selectedIndex];
+  const windowStart = target && availableFrom ? (shift(target,-27)>availableFrom ? shift(target,-27):availableFrom) : "";
+  return <div className="space-y-5 text-slate-900">
+    <Link href="/admin/editorial" className="text-sm text-ratecard-blue underline">← Editorial</Link>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Opportunités d’analyse</h1><p className="text-sm text-slate-500">Dossiers détectés sur quatre semaines glissantes</p></div><button className={button} disabled={busy} onClick={()=>void act(async()=>{const items=await loadHistory(); if(items[0]) display(await api.get(`${path}/${encodeURIComponent(items[0].id)}`));})}>Actualiser</button></header>
+    <section className={panel}>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Dernière semaine terminée {target && `· ${formatDay(target)}`}</h2><p className="text-sm text-slate-600">{windowStart && `Fenêtre prévue : ${formatDay(windowStart)} – ${formatDay(target)}. `}Générer après la fin du Cron Editorial.</p></div><button className={primary} disabled={busy||!target||!availableFrom} onClick={()=>void generate(target)}>{latest?.end===target && offset===0 ? "Régénérer la revue" : "Générer la revue"}</button></div>
+      <details className="mt-3 text-sm"><summary className="cursor-pointer text-slate-600">Historique et paramètres avancés</summary><div className="mt-3 space-y-3 border-t pt-3">
+        <div className="flex flex-wrap items-end gap-3"><label className="grid gap-1">Dimanche de clôture<input type="date" className={button} value={weekEnd} max={target} disabled={busy} onChange={e=>setWeekEnd(e.target.value)}/></label><label className="grid gap-1">Premier lundi couvert<input type="date" className={button} value={availableFrom} disabled={busy} onChange={e=>setAvailableFrom(e.target.value)}/></label><button className={button} disabled={busy} onClick={()=>void generate(weekEnd)}>Générer cette période</button></div>
+        <div className="max-h-64 overflow-auto divide-y">{history.map(h=><button key={h.id} disabled={busy} className={`flex w-full justify-between gap-2 p-2 text-left ${review?.id===h.id?"bg-blue-50":"hover:bg-slate-50"}`} onClick={()=>void act(async()=>display(await api.get(`${path}/${encodeURIComponent(h.id)}`)))}><span>{formatDay(h.end)} · {h.dossier_count} dossiers</span><span className="text-xs text-slate-500">{h.created_at.slice(0,19)}</span></button>)}</div>
+        <div className="flex gap-2"><button className={button} disabled={busy||!offset} onClick={()=>void act(async()=>{await loadHistory(Math.max(0,offset-50));})}>Plus récentes</button><button className={button} disabled={busy||!hasMore} onClick={()=>void act(async()=>{await loadHistory(offset+50);})}>Plus anciennes</button></div>
+      </div></details>
+    </section>
+    {busy&&<p role="status" className="text-sm text-slate-600">Chargement ou génération en cours…</p>}{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
+    {!review&&!busy&&<p className={panel}>Aucune revue affichée. Génère une revue ou ouvre une revue enregistrée.</p>}
+    {review&&<>
+      <section className={panel}><h2 className="font-semibold">Revue du {formatDay(review.end)}</h2><p className="text-sm text-slate-600">{formatDay(review.start)} – {formatDay(review.end)} · {review.weeks}/4 semaines · {review.edition_count} Editorial · {review.topic_count} sujets candidats</p>{review.previous_review_end&&<p className="text-xs text-slate-500">Référence : {formatDay(review.previous_review_end)}</p>}{comparisonError&&<p className="text-xs text-amber-800">Comparaison indisponible : {comparisonError}</p>}{review.days_without_editions.length>0&&<details className="mt-2 text-sm text-amber-800"><summary>{review.days_without_editions.length} jours sans édition terminée</summary>{review.days_without_editions.join(", ")}</details>}</section>
+      <div className="grid grid-cols-3 gap-3">{categories.map(c=><button key={c.id} aria-pressed={filter===c.id} onClick={()=>setFilter(filter===c.id?"all":c.id)} className={`${panel} text-left ${filter===c.id?"ring-2 ring-ratecard-blue":""}`}><span className="block text-2xl font-semibold">{review.dossiers.filter(d=>d.status===c.id).length}</span><span className="text-sm">{c.label}</span></button>)}</div>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <section className={`${panel} space-y-3`}><input aria-label="Rechercher un dossier" placeholder="Rechercher un dossier…" className="w-full rounded-lg border px-3 py-2 text-sm" value={search} onChange={e=>setSearch(e.target.value)}/><div className="flex flex-wrap gap-1">{(["all","ready","watch","new"] as const).map(s=><button key={s} aria-pressed={filter===s} className={`${button} ${filter===s?"bg-slate-100 font-semibold":""}`} onClick={()=>setFilter(s)}>{s==="all"?"Tous":statusLabel(s)}</button>)}</div><p className="text-xs text-slate-500">{rows.length} dossiers</p><div className="divide-y">{rows.map(({d,index})=><button key={index} aria-pressed={selectedIndex===index} onClick={()=>setSelected(index)} className={`w-full rounded p-3 text-left ${selectedIndex===index?"bg-blue-50":"hover:bg-slate-50"}`}><div className="font-medium text-ratecard-blue">{d.title}</div><div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><span className={`rounded px-2 py-1 ${statusColors[d.status]}`}>{statusLabel(d.status)}</span><span>{d.content_count} contenus</span>{comparison?.changes[index]&&<span className="text-slate-600">{changeLabels[comparison.changes[index].kind]}</span>}</div><div className="mt-2 flex items-center gap-1" aria-label="Contenus par semaine">{d.weeks.map(w=><span key={w.start} className="rounded bg-slate-100 px-2 py-1 text-xs" title={w.start}>{w.count}</span>)}</div></button>)}</div></section>
+        <section className={`${panel} space-y-4 xl:sticky xl:top-4`}>{dossier?<><div><span className={`rounded px-2 py-1 text-xs ${statusColors[dossier.status]}`}>{statusLabel(dossier.status)}</span><h2 className="mt-2 text-xl font-semibold">{dossier.title}</h2><p className="text-sm text-slate-500">{dossier.content_count} contenus distincts · {dossier.domain_count} domaines visibles</p></div>{dossier.carried_forward&&<p className="text-sm text-amber-800">Dossier conservé · enrichissement à confirmer</p>}<div className="rounded-lg bg-slate-50 p-3"><h3 className="text-sm font-semibold">Angle d’analyse proposé</h3><p className="mt-1">{dossier.angle||"Non renseigné"}</p></div><Bars weeks={dossier.weeks}/><div><h3 className="font-semibold">Cette semaine</h3><p className="text-sm">{dossier.development}</p></div>{change&&<details className="rounded border p-3 text-sm"><summary className="cursor-pointer font-medium">{changeLabels[change.kind]} · {change.added.length} contenus rattachés</summary><p className="mt-2">{change.removed_from_dossier} contenus retirés du dossier.</p>{change.previous.map((p,i)=><p key={i}>Avant : {p.title} · {statusLabel(p.status)}{p.match==="title"?" (titre seulement)":""}</p>)}<ul className="mt-2 space-y-1">{change.added.map(c=><li key={c.id}><Link className="underline" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link> · {c.new_to_window?"Nouveau dans le corpus":"Déjà dans le corpus"}</li>)}</ul></details>}<div><h3 className="font-semibold">Matière disponible</h3><p className="text-sm">{dossier.evidence||"Non renseignée"}</p></div><div><h3 className="font-semibold">À vérifier</h3><p className="text-sm">{dossier.missing||"Non renseigné"}</p></div><details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-semibold text-ratecard-blue">Voir les {dossier.contents.length} contenus associés</summary><ul className="mt-2 max-h-80 space-y-2 overflow-auto">{dossier.contents.map(c=><li key={c.id}><Link className="underline" target="_blank" rel="noopener noreferrer" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link>{sourceUrl(c.source_url)&&<a className="ml-2 text-ratecard-blue underline" href={sourceUrl(c.source_url)} target="_blank" rel="noopener noreferrer">Source ↗</a>}</li>)}</ul></details></>:<p className="text-sm text-slate-500">Aucun dossier correspondant.</p>}</section>
       </div>
-    </div>
-  );
+      {!!comparison?.unmatched.length&&<details className={panel}><summary className="cursor-pointer text-sm font-medium">{comparison.unmatched.length} anciens dossiers sans correspondance confirmée</summary><ul className="mt-2 space-y-2 text-sm">{comparison.unmatched.map((d,i)=><li key={i}>{d.title} · {d.still_in_corpus} contenus encore présents · {d.outside_current_corpus} sortis de la fenêtre{d.match==="ambiguous"?" · rapprochement ambigu":""}</li>)}</ul></details>}
+    </>}
+  </div>;
 }
