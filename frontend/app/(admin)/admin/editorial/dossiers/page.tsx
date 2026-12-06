@@ -1,0 +1,13 @@
+"use client";
+import Link from "next/link";
+import {useEffect,useState} from "react";
+import {api} from "@/lib/api";
+type Dossier={id:string;title:string;status:string;angle:string;content_count:number;selected_count:number;updated_at:string};
+const button="rounded-lg border px-3 py-2 text-sm disabled:opacity-50";
+export default function Page(){
+ const [rows,setRows]=useState<Dossier[]>([]),[filter,setFilter]=useState("ACTIVE"),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
+ async function load(){const all:Dossier[]=[];for(let offset=0;;offset+=100){const r=await api.get(`/editorial/dossiers?limit=100&offset=${offset}`);all.push(...r.dossiers);if(r.dossiers.length<100)break;}setRows(all);}
+ async function run(backfill=false){setBusy(true);setError("");try{if(backfill){const r=await api.post("/editorial/dossiers/backfill",{});setMessage(`${r.recovered} sujets repris · ${r.missing.length} introuvables`);}await load();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+ useEffect(()=>{void run();},[]);
+ return <div className="space-y-5"><Link href="/admin/editorial" className="text-ratecard-blue underline">Editorial</Link><div className="flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-semibold">Dossiers éditoriaux</h1><p className="text-sm text-slate-500">Corpus cumulatifs et suivi des sujets retenus</p></div><div className="flex gap-2"><Link href="/admin/editorial/opportunities" className={button}>Opportunités</Link><button className={button} disabled={busy} onClick={()=>void run(true)}>Reprendre les sujets retenus / synchroniser</button></div></div>{error&&<p role="alert" className="text-red-700">{error}</p>}{message&&<p>{message}</p>}{busy&&<p>Traitement en cours…</p>}<div className="flex gap-2">{["ACTIVE","PAUSED","ARCHIVED","ALL"].map(s=><button key={s} className={`${button} ${filter===s?"bg-blue-50 font-semibold":""}`} onClick={()=>setFilter(s)}>{({ACTIVE:"Actifs",PAUSED:"En pause",ARCHIVED:"Archivés",ALL:"Tous"})[s as "ACTIVE"]} · {rows.filter(d=>s==="ALL"||d.status===s).length}</button>)}</div><div className="grid gap-3 md:grid-cols-2">{rows.filter(d=>filter==="ALL"||d.status===filter).map(d=><Link key={d.id} href={`/admin/editorial/dossiers/${d.id}`} className="rounded-xl border bg-white p-5 hover:border-ratecard-blue"><h2 className="font-semibold">{d.title}</h2><p className="mt-2 text-sm text-slate-600">{d.angle}</p><p className="mt-3 text-sm">{d.selected_count} sélectionnés / {d.content_count} contenus · {d.status}</p><p className="text-xs text-slate-500">Actualisé : {d.updated_at}</p></Link>)}</div></div>;
+}
