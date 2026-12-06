@@ -1,0 +1,117 @@
+from uuid import uuid5, NAMESPACE_URL
+from core.editorial.repository import PREFIX, _rows
+from core.editorial import dossier_contents as corpus
+from core.automation.store import Lease
+
+TABLE = f'{PREFIX}_DOSSIER'
+DECISIONS = f'{PREFIX}_TOPIC_DECISION'
+REVIEWS = f'{PREFIX}_WEEKLY_REVIEW'
+FIELDS = '''D.ID_DOSSIER AS id,D.ID_TOPIC AS topic_id,D.TITLE AS title,
+ D.DESCRIPTION AS description,D.EDITORIAL_ANGLE AS angle,D.STATUS AS status,
+ D.ID_FIRST_REVIEW AS first_review_id,D.ID_LAST_REVIEW AS last_review_id,
+ CAST(D.CREATED_AT AS STRING) AS created_at,CAST(D.UPDATED_AT AS STRING) AS updated_at,
+ CAST(D.LAST_ENRICHED_AT AS STRING) AS last_enriched_at'''
+
+
+def identifier(topic):
+    return str(uuid5(NAMESPACE_URL, 'getcurator:editorial-dossier:'+topic))
+
+
+def list_dossiers(limit=100, offset=0):
+    return _rows(f'''SELECT {FIELDS}, COALESCE(C.total,0) AS content_count,
+      COALESCE(C.selected,0) AS selected_count FROM `{TABLE}` D
+      LEFT JOIN (SELECT ID_DOSSIER, COUNT(*) total, COUNTIF(STATUS='SELECTED') selected
+      FROM `{corpus.TABLE}` GROUP BY ID_DOSSIER) C USING(ID_DOSSIER)
+      ORDER BY D.UPDATED_AT DESC,D.ID_DOSSIER LIMIT @limit OFFSET @offset''', {'limit':limit,'offset':offset})
+
+
+def read_dossier(id):
+    rows = _rows(f'SELECT {FIELDS} FROM `{TABLE}` D WHERE D.ID_DOSSIER=@id', {'id':id})
+    if not rows:
+        raise LookupError('Dossier introuvable.')
+    result = rows[0]
+    result['contents'] = corpus.contents(id)
+    # Titles and links from the saved review snapshots, not a new Library scan.
+    from core.editorial.review_history import read_review
+    reviews = {}
+    for c in result['contents']:
+        rid = c['review_id']
+        if rid and rid not in reviews:
+            r = read_review(rid)
+            reviews[rid] = {i['id']:i for d in (r or {}).get('dossiers',[]) for i in d['contents']}
+        item = reviews.get(rid,{}).get(c['id'],{})
+        c.update(title=item.get('title') or c['id'], source_url=item.get('source_url'))
+    return result
+
+
+def retain(review, topic):
+    # Caller holds the topic lease. Existing paused/archived dossiers stay unchanged.
+    id = identifier(topic['topic_id'])
+    _rows(f'''MERGE `{TABLE}` T USING (SELECT @id id) S ON T.ID_DOSSIER=S.id
+      WHEN NOT MATCHED THEN INSERT (ID_DOSSIER,ID_TOPIC,TITLE,DESCRIPTION,EDITORIAL_ANGLE,
+      STATUS,ID_FIRST_REVIEW,ID_LAST_REVIEW,CREATED_AT,UPDATED_AT)
+      VALUES (@id,@topic,@title,@description,@angle,'ACTIVE',@review,@review,CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())''',
+      {'id':id,'topic':topic['topic_id'],'title':topic['title'],'description':topic.get('development') or '',
+       'angle':topic.get('angle') or '', 'review':review['id']})
+    enrich(review,topic)
+    return id
+
+
+def enrich(review, topic):
+    id = identifier(topic['topic_id'])
+    with Lease('editorial-dossier/'+id) as lease:
+        rows = _rows(f'SELECT STATUS AS status FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
+        if not rows or rows[0]['status']!='ACTIVE':
+            return
+        lease.check()
+        corpus.merge_contents(id,[c['id'] for c in topic['contents']],review['id'])
+        lease.check()
+        _rows(f'''UPDATE `{TABLE}` D SET ID_LAST_REVIEW=IF(
+          COALESCE((SELECT WEEK_END FROM `{REVIEWS}` WHERE REVIEW_ID=D.ID_LAST_REVIEW LIMIT 1),DATE '1900-01-01') <= DATE(@end),@review,D.ID_LAST_REVIEW),
+          LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP()
+          WHERE ID_DOSSIER=@id AND STATUS='ACTIVE' ''', {'id':id,'review':review['id'],'end':review['end']})
+
+
+def sync_review(review):
+    active = {r['topic_id'] for r in _rows(f"SELECT ID_TOPIC AS topic_id FROM `{TABLE}` WHERE STATUS='ACTIVE'", {})}
+    for topic in review['dossiers']:
+        if topic['topic_id'] in active:
+            enrich(review,topic)
+
+
+def backfill():
+    from core.editorial.review_history import read_review
+    rows = _rows(f'''SELECT ID_TOPIC AS topic_id,ID_REVIEW AS review_id FROM `{DECISIONS}`
+      QUALIFY ROW_NUMBER() OVER(PARTITION BY ID_TOPIC ORDER BY UPDATED_AT DESC,CREATED_AT DESC)=1
+      AND STATUS='RETAINED' ''', {})
+    done, missing = [], []
+    for row in rows:
+        with Lease('weekly-topic/'+row['topic_id']):
+            review=read_review(row['review_id'])
+            topic=next((d for d in (review or {}).get('dossiers',[]) if d['topic_id']==row['topic_id']),None)
+            if not topic:
+                missing.append(row['topic_id']); continue
+            done.append(retain(review,topic))
+    # Replay saved reviews in chronological order; no generation or Library access.
+    for row in _rows(f'SELECT REVIEW_ID AS id FROM `{REVIEWS}` ORDER BY WEEK_END,CREATED_AT,REVIEW_ID', {}):
+        review=read_review(row['id'])
+        if review: sync_review(review)
+    return {'recovered':len(done),'missing':missing}
+
+
+def update(id,title,description,angle,status):
+    if status not in {'ACTIVE','PAUSED','ARCHIVED'} or not title.strip():
+        raise ValueError('Titre ou statut invalide.')
+    with Lease('editorial-dossier/'+id):
+        read_dossier(id)
+        _rows(f'''UPDATE `{TABLE}` SET TITLE=@title,DESCRIPTION=@description,EDITORIAL_ANGLE=@angle,
+          STATUS=@status,ARCHIVED_AT=IF(@status='ARCHIVED',COALESCE(ARCHIVED_AT,CURRENT_TIMESTAMP()),NULL),
+          UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id''',
+          {'id':id,'title':title.strip(),'description':description,'angle':angle,'status':status})
+    return read_dossier(id)
+
+
+def change_content(id,content_id,status):
+    with Lease('editorial-dossier/'+id):
+        corpus.set_status(id,content_id,status)
+    return read_dossier(id)
