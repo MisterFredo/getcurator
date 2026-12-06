@@ -96,6 +96,8 @@ def save_review(result, *, review_id=None):
             "pour une autre période."
         )
 
+    from core.editorial.dossiers import sync_review
+    sync_review(saved)
     return saved
 
 
