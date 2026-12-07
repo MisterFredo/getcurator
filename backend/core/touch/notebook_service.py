@@ -75,7 +75,7 @@ def _normalize_request(
         request.content_ids
     )
 
-    if not content_ids:
+    if not content_ids and not request.document_references:
 
         raise ValueError(
             "Le corpus Touch est vide"
@@ -288,6 +288,9 @@ def _validate_selected_contents(
     request: TouchNotebookRequest,
 ):
 
+    if not request.content_ids:
+        return []
+
     contents = load_contents_by_ids(
         content_ids=request.content_ids,
         language=request.output_language,
@@ -326,6 +329,9 @@ def _validate_selected_contents(
 def _load_certified_numbers(
     request: TouchNotebookRequest,
 ):
+
+    if not request.content_ids:
+        return []
 
     numbers_by_content = (
         get_validated_numbers_for_contents(
@@ -481,6 +487,9 @@ def build_touch_notebook(
         # ====================================================
         # 10. CREATE OR REPLACE SAVED REPORT
         # ====================================================
+
+        if normalized_request.document_references:
+            raise ValueError("Persistance PDF indisponible avant le lot 6A.3")
 
         report_id = save_touch_report(
             request=normalized_request,
