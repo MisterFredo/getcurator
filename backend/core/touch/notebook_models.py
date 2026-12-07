@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     field_validator,
+    model_validator,
 )
 
 
@@ -123,6 +124,27 @@ class StrictTouchNotebookModel(
 # NOTE
 # ============================================================
 
+class TouchDocumentReference(StrictTouchNotebookModel):
+    document_id: str = Field(min_length=1)
+    topic_id: str = Field(min_length=1)
+    unit_id: str = Field(min_length=1)
+
+    @field_validator("document_id", "topic_id", "unit_id")
+    @classmethod
+    def clean_id(cls, value):
+        if not value.strip():
+            raise ValueError("Référence documentaire vide")
+        return value.strip()
+
+
+class TouchDocumentEvidence(StrictTouchNotebookModel):
+    reference: TouchDocumentReference
+    document_title: str
+    page: int = Field(ge=1)
+    fact: str = Field(min_length=1)
+    quote: str = ""
+
+
 class TouchEvidenceNote(
     StrictTouchNotebookModel,
 ):
@@ -160,6 +182,8 @@ class TouchEvidenceNote(
     source_content_ids: list[str] = Field(
         default_factory=list,
     )
+
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
 
 
 # ============================================================
@@ -261,6 +285,8 @@ class TouchNotebookEvent(
         default_factory=list,
     )
 
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
+
 
 # ============================================================
 # TIMELINE ITEM
@@ -285,6 +311,8 @@ class TouchNotebookTimelineItem(
     source_content_ids: list[str] = Field(
         default_factory=list,
     )
+
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
 
 
 # ============================================================
@@ -337,6 +365,8 @@ class TouchNotebookContradiction(
         default_factory=list,
     )
 
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
+
     resolution: str | None = None
 
 
@@ -359,6 +389,8 @@ class TouchNotebookDimension(
     source_content_ids: list[str] = Field(
         default_factory=list,
     )
+
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
 
 # ============================================================
 # NOTEBOOK SECTION
@@ -419,6 +451,8 @@ class TouchNotebookExecutiveSummaryItem(
         default_factory=list,
     )
 
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
+
 # ============================================================
 # CROSS READING
 # ============================================================
@@ -443,6 +477,8 @@ class TouchNotebookCrossReading(
     source_content_ids: list[str] = Field(
         default_factory=list,
     )
+
+    source_document_references: list[TouchDocumentReference] = Field(default_factory=list)
 
     confidence: TouchEvidenceConfidence
 
@@ -668,16 +704,16 @@ class TouchNotebookRequest(
 
     objective: str = ""
 
-    content_ids: list[str] = Field(
-        ...,
-        min_length=1,
-    )
+    content_ids: list[str] = Field(default_factory=list)
+
+    document_references: list[TouchDocumentReference] = Field(default_factory=list)
+
+    _document_evidence: list[TouchDocumentEvidence] = PrivateAttr(default_factory=list)
 
     contributions: list[
         TouchNotebookContribution
     ] = Field(
-        ...,
-        min_length=1,
+        default_factory=list,
     )
 
     output_language: str = "fr"
@@ -689,6 +725,14 @@ class TouchNotebookRequest(
             TouchNotebookReportDesign
         ),
     )
+    @model_validator(mode="after")
+    def validate_corpus(self):
+        if not self.content_ids and not self.document_references:
+            raise ValueError("Corpus vide")
+        if bool(self.content_ids) != bool(self.contributions):
+            raise ValueError("Contributions Actualité incohérentes")
+        return self
+
 # ============================================================
 # OUTCOME
 # ============================================================
