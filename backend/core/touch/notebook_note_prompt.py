@@ -117,7 +117,7 @@ LOSSLESS REPRESENTATIVE AND SOURCE SUPPORT
 
 The backend keeps only the representative's original statement.
 It does not concatenate or summarize the other statements.
-It attaches every member's source_content_ids to that statement.
+It attaches every member's article and document references to that statement. Multiple topics referencing the same document unit are not independent evidence.
 
 A group is therefore valid only when:
 
@@ -396,6 +396,7 @@ def _serialize_notes(
 
             "source_content_ids":
                 note.source_content_ids,
+            "source_document_references": [r.model_dump(mode="json") for r in note.source_document_references],
         }
 
         for note in notes
