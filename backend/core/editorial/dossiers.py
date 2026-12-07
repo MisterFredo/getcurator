@@ -41,6 +41,17 @@ def read_dossier(id):
             reviews[rid] = {i['id']:i for d in (r or {}).get('dossiers',[]) for i in d['contents']}
         item = reviews.get(rid,{}).get(c['id'],{})
         c.update(title=item.get('title') or c['id'], source_url=item.get('source_url'))
+    # Load only metadata, never article bodies, for search-origin contents.
+    import json
+    from config import BQ_PROJECT, BQ_DATASET
+    missing = [c['id'] for c in result['contents'] if not c['review_id']]
+    if missing:
+        table = f'{BQ_PROJECT}.{BQ_DATASET}.RATECARD_CONTENT_ENRICHED'
+        loaded = {r['id']:r for r in _rows(f"""SELECT ID_CONTENT AS id,TITLE AS title,SOURCE_URL AS source_url
+          FROM `{table}` WHERE ID_CONTENT IN UNNEST(JSON_VALUE_ARRAY(@ids))""", {'ids':json.dumps(missing)})}
+        for c in result['contents']:
+            item = loaded.get(c['id'])
+            if item: c.update(title=item['title'] or c['id'], source_url=item['source_url'])
     return result
 
 
