@@ -470,7 +470,8 @@ Return only:
 
 Do not return reading_id.
 
-Do not return source_content_ids.
+Do not return source_content_ids or source_document_references.
+PDF evidence is attributed to its original study; do not treat repeated topic links as independent confirmation.
 
 Do not include Markdown fences.
 
@@ -519,6 +520,9 @@ def _serialize_note(
 
         "source_content_ids":
             note.source_content_ids,
+        "source_document_references": [
+            ref.model_dump(mode="json") for ref in note.source_document_references
+        ],
 
     }
 
