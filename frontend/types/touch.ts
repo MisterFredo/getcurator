@@ -697,6 +697,7 @@ export type TouchEvidenceStatus =
 
 
 export type TouchEvidenceNote = {
+  source_document_references?: TouchDocumentReference[];
   note_id: string;
 
   note_type:
@@ -724,6 +725,7 @@ export type TouchEvidenceNote = {
 ========================================================= */
 
 export type TouchNotebookEvent = {
+  source_document_references?: TouchDocumentReference[];
   event_id: string;
 
   title: string;
@@ -800,6 +802,7 @@ export type TouchNotebookNumber = {
 ========================================================= */
 
 export type TouchNotebookTimelineItem = {
+  source_document_references?: TouchDocumentReference[];
   date: string;
 
   label: string;
@@ -817,6 +820,7 @@ export type TouchNotebookTimelineItem = {
 ========================================================= */
 
 export type TouchNotebookDimension = {
+  source_document_references?: TouchDocumentReference[];
   label: string;
   summary: string;
 
@@ -861,6 +865,7 @@ export type TouchQuarantinedNumber = {
 ========================================================= */
 
 export type TouchNotebookContradiction = {
+  source_document_references?: TouchDocumentReference[];
   subject: string;
   description: string;
 
@@ -871,6 +876,7 @@ export type TouchNotebookContradiction = {
 };
 
 export type TouchNotebookExecutiveSummaryItem = {
+  source_document_references?: TouchDocumentReference[];
   summary_id: string;
   statement: string;
   note_ids: string[];
@@ -879,6 +885,7 @@ export type TouchNotebookExecutiveSummaryItem = {
 
 
 export type TouchNotebookCrossReading = {
+  source_document_references?: TouchDocumentReference[];
   reading_id: string;
 
   title: string;
@@ -900,7 +907,11 @@ export type TouchNotebookCrossReading = {
    CORPUS NOTEBOOK
 ========================================================= */
 
+export type TouchDocumentReference = { document_id: string; topic_id: string; unit_id: string };
+export type TouchDocumentEvidence = { reference: TouchDocumentReference; document_title: string; page: number; fact: string; quote: string };
+
 export type TouchCorpusNotebook = {
+  document_evidence?: TouchDocumentEvidence[];
   subject: string;
   objective: string;
 
@@ -1017,6 +1028,7 @@ export type TouchNotebookReportDesign = {
 ========================================================= */
 
 export type TouchNotebookRequest = {
+  document_references?: TouchDocumentReference[];
   report_id?: string | null;
   expert_id?: string | null;
 
