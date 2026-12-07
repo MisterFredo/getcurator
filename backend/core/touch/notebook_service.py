@@ -488,9 +488,6 @@ def build_touch_notebook(
         # 10. CREATE OR REPLACE SAVED REPORT
         # ====================================================
 
-        if normalized_request.document_references:
-            raise ValueError("Persistance PDF indisponible avant le lot 6A.3")
-
         report_id = save_touch_report(
             request=normalized_request,
             notebook=notebook,
@@ -504,7 +501,7 @@ def build_touch_notebook(
             notebook=notebook,
             source_count=len(
                 selected_contents
-            ),
+            ) + len({e.reference.document_id for e in notebook.document_evidence}),
             report_id=report_id,
             error=None,
         )
