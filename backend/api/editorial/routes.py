@@ -240,9 +240,12 @@ class ProposalInput(BaseModel):
     missing_elements: list[str]=Field(default_factory=list)
     instructions: str=''
     content_ids: list[str]
+    document_references: list[dict[str,str]]=Field(default_factory=list)
+    knowledge_analysis: dict=Field(default_factory=dict)
     status: Literal['PENDING','RETAINED','DISMISSED']='PENDING'
 
 class ProposalGenerationInput(BaseModel):
+    corpus_type: Literal['NEWS','DOCUMENTS','MIXED']='NEWS'
     language: Literal['FR','EN']='FR'
     formats: list[Literal['STUDY','ARTICLE','POST']]=Field(min_length=1,max_length=3)
     instructions: str=Field(default='',max_length=10000)
@@ -258,7 +261,7 @@ def create_proposal(dossier_id: UUID,payload: ProposalInput):
 @router.post('/dossiers/{dossier_id}/proposals/generate',status_code=202)
 def generate_proposals(dossier_id: UUID,payload: ProposalGenerationInput,background_tasks: BackgroundTasks):
     d=str(dossier_id)
-    job=dossier_action(proposal_jobs.start,d,payload.language,payload.formats,payload.instructions)
+    job=dossier_action(proposal_jobs.start,d,payload.language,payload.formats,payload.instructions,payload.corpus_type)
     background_tasks.add_task(proposal_jobs.run,d,job['id'])
     return {'job':proposal_jobs.public(job)}
 
