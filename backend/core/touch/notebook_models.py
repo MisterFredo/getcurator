@@ -495,6 +495,8 @@ class TouchCorpusNotebook(
 
     corpus_summary: str
 
+    document_evidence: list[TouchDocumentEvidence] = Field(default_factory=list)
+
     executive_summary: list[
         TouchNotebookExecutiveSummaryItem
     ] = Field(
