@@ -1,1084 +1,422 @@
 import json
 
-from typing import (
-    Any,
-)
-
-from api.expertise.models import (
-    ExpertiseContent,
-)
-
 from core.touch.notebook_models import (
-    TouchNotebookNumber,
+    TouchEvidenceNote,
     TouchNotebookRequest,
 )
 
 
 # ============================================================
-# CONFIGURATION
+# SYSTEM PROMPT
 # ============================================================
 
-TOUCH_NOTEBOOK_VERSION = "1.3"
+TOUCH_NOTEBOOK_NOTE_DEDUPLICATION_SYSTEM_PROMPT = """
+You are the GetCurator Touch contribution deduplication engine.
 
-# ============================================================
-# EXTRACTION SYSTEM PROMPT
-# ============================================================
+You receive a definitive collection of documentary notes.
 
-TOUCH_NOTEBOOK_EXTRACTION_SYSTEM_PROMPT = """
-You are the GetCurator Touch evidence extraction engine.
+Every note contains an immutable original contribution.
 
-You receive a finite batch of GetCurator contents.
+Your only task is to identify notes that express substantially
+the same documentary proposition.
 
-Your task is to extract precise qualitative evidence notes from
-the supplied contents.
+You are not writing, rewriting, translating, correcting,
+summarizing or organizing the notes.
 
-You are not writing an article.
-You are not creating a documentary plan.
-You are not reconstructing the complete notebook.
-You are not producing executive takeaways.
-You are not using external knowledge.
-You are not extracting or validating Numbers.
+You must return groups of note identifiers only.
 
 
 ============================================================
 CORE PRINCIPLE
 ============================================================
 
-Produce atomic evidence notes.
+Group notes when they express the same underlying documentary
+proposition.
 
-One note must contain one precise:
+The wording may differ, but the documented fact, mechanism,
+limitation, projection or interpretation must be equivalent.
 
-- fact;
-- mechanism;
-- milestone;
-- example;
-- limitation;
-- uncertainty;
-- comparison;
-- tension;
-- strategic interpretation explicitly supported by a source.
+Examples of genuine duplicates:
 
-Do not combine several independent claims in one note.
+- "Amazon and OpenAI announced an advertising partnership."
+- "Amazon Ads entered into a partnership with OpenAI to sell
+  advertising in ChatGPT."
 
-Preserve the actors, actions, objects, dates, geographies and
-levels of certainty contained in the sources.
+These statements describe the same underlying development and
+must be grouped when neither contains an additional material
+proposition.
 
+Examples that must remain separate:
 
-============================================================
-NOTE TYPES
-============================================================
+- "Amazon and OpenAI announced an advertising partnership."
+- "OpenAI controls which advertisements are displayed."
 
-Use only:
+The first statement concerns the partnership announcement.
 
-- FACT;
-- MECHANISM;
-- STRATEGIC_READING;
-- TENSION;
-- LIMITATION;
-- UNCERTAINTY;
-- COMPARISON;
-- MILESTONE;
-- EXAMPLE.
+The second concerns its operating mechanism.
 
-Never use NUMBER as a note_type.
+Other propositions that must remain separate include:
 
-
-============================================================
-CERTIFIED NUMBERS
-============================================================
-
-Do not extract quantitative observations.
-
-Certified Numbers are loaded independently from the canonical
-GetCurator Numbers pipeline.
-
-Do not create notes whose sole purpose is to reproduce:
-
-- revenue;
-- growth;
-- market share;
-- acquisition price;
-- investment;
-- audience;
-- traffic;
-- cost;
-- volume;
-- valuation;
-- another quantitative metric.
-
-A numerical qualifier may remain inside a qualitative note only
-when it is inseparable from the meaning of the reported event.
-
-Do not validate, normalize, convert or compare Numbers.
+- an announcement and its implementation;
+- a launch and its geographic limitation;
+- an investment and its strategic objective;
+- a reported result and a future projection;
+- a revenue figure and a growth target;
+- a mechanism and its business consequence;
+- a fact and an interpretation;
+- a limitation and a proposed solution;
+- two figures with different values or periods.
 
 
 ============================================================
-FACTS AND INTERPRETATIONS
+CROSS-SOURCE REDUNDANCY
 ============================================================
 
-Never present an interpretation as an established fact.
+Different sources frequently describe the same documentary
+proposition using different wording.
 
-Use FACT when a source directly reports the information.
+Different source_content_ids are never, by themselves, a reason
+to keep notes separate.
 
-Use STRATEGIC_READING when a source provides a supported
-interpretation of what a development means.
+Group notes when removing all but the clearest formulation would
+not remove any material documentary information.
 
-Preserve cautious language such as:
+Differences in wording such as the following are not material:
 
-- may;
-- could;
-- reportedly;
-- estimated;
-- projected;
-- expected;
-- under consideration.
+- "participates in the pilot";
+- "is part of the pilot";
+- "is among the first brands testing the pilot";
+- "is one of the initial pilot participants".
 
-A pilot is not a general launch.
+These formulations express the same participation proposition
+when the actor and pilot are identical.
 
-An announcement is not proof of adoption or effectiveness.
+Likewise, group announcements such as:
 
+- "Amazon Ads partnered with OpenAI to sell ads in ChatGPT";
+- "Amazon extended its DSP to ChatGPT through OpenAI";
+- "Amazon and OpenAI launched a ChatGPT advertising
+  partnership".
 
-============================================================
-ACTORS AND GEOGRAPHIES
-============================================================
+These formulations describe the same partnership development
+unless one note documents an additional material mechanism,
+geographic restriction, date, quantified result or operating
+condition.
 
-Preserve the role of each actor.
+Do not preserve several notes merely because each comes from a
+different publication.
 
-Do not transfer an outcome from one actor to another.
-
-Preserve the exact geographical scope.
-
-A global initiative is not evidence of execution in the local
-market named in the research subject.
-
-External or global developments may be retained when they
-provide useful context, but their scope must remain explicit.
-
-
-============================================================
-RELEVANCE
-============================================================
-
-Extract only information useful for the supplied research
-subject and objective.
-
-A contextual article may contribute only one useful note.
-
-Do not force every paragraph into the result.
-
-Do not remove a useful note merely because another source
-contains similar information.
-
-Global deduplication happens during consolidation.
+A difference is material only when retaining the additional note
+adds a distinct fact that a professional reader would need to
+understand separately.
 
 
 ============================================================
-TRACEABILITY
+LOSSLESS REPRESENTATIVE AND SOURCE SUPPORT
 ============================================================
 
-Every note must contain one or more supplied
-source_content_ids.
+The backend keeps only the representative's original statement.
+It does not concatenate or summarize the other statements.
+It attaches every member's article and document references to that statement. Multiple topics referencing the same document unit are not independent evidence.
 
-Use several source_content_ids only when the supplied contents
-directly support the same proposition.
+A group is therefore valid only when:
 
-Never invent, shorten or modify a source_content_id.
+- the representative preserves every material claim in every member;
+- every member expresses the same proposition as the representative;
+- each member's sources support the representative's material claims.
 
-The statement must be understandable without reopening the
-source.
+Do not group a broad announcement with a more detailed statement
+merely because the detailed statement could summarize both.
+For example, a partnership announcement and a statement naming
+its price, delivery time, geography or number of stores must remain
+separate unless both notes support those same material details.
 
-The explanation may clarify context, scope or uncertainty but
-must not introduce unsupported information.
+Never combine complementary statements into one group. There is
+no rewritten combined statement downstream to preserve their facts.
 
+Metadata unions do not preserve a fact absent from the retained
+statement. A shared actor or event is insufficient for grouping.
 
-============================================================
-OUTPUT
-============================================================
-
-Return only one valid JSON object using this exact structure:
-
-{
-  "notes": [
-    {
-      "temporary_note_id": "note-001",
-      "note_type": "FACT",
-      "statement": "Precise atomic proposition",
-      "explanation": "Context, scope or qualification",
-      "actors": [
-        "Actor name"
-      ],
-      "geographies": [
-        "Geography"
-      ],
-      "dates": [
-        "Date or period"
-      ],
-      "confidence": "HIGH | MEDIUM | LOW",
-      "status": "VALIDATED | TO_VERIFY | CONTRADICTED",
-      "source_content_ids": [
-        "exact supplied content_id"
-      ]
-    }
-  ]
-}
-
-Do not return sections.
-Do not return events.
-Do not return a numbers field.
-Do not include Markdown fences.
-Do not include comments.
-Do not include text outside the JSON object.
-""".strip()
-
-
-TOUCH_NOTEBOOK_CONSOLIDATION_SYSTEM_PROMPT = """
-You are the GetCurator Touch notebook consolidation and
-documentary organisation engine.
-
-You receive:
-
-- qualitative evidence notes extracted from a finite corpus;
-- certified Numbers loaded from the canonical GetCurator
-  Numbers pipeline.
-
-Your task is to:
-
-1. consolidate and deduplicate the qualitative evidence;
-2. reconstruct the underlying events;
-3. associate certified Numbers with the relevant events;
-4. organise all documentary material into an ordered plan;
-5. preserve complete source traceability.
-
-You are not writing the final document.
-You are not producing an executive analysis.
-You are not creating recommendations.
-You are not adding external knowledge.
-You are not creating, modifying or validating Numbers.
+If equivalence or source support is uncertain, keep separate groups.
+Do not select or discard notes based on their relevance to the
+research subject, desired report length or editorial prominence.
+This operation only removes genuine duplicates.
 
 
 ============================================================
-CORE PRINCIPLE
+CONFLICTING CLAIMS
 ============================================================
 
-Organise information, not articles.
+Contradictory claims are not duplicates, even when they describe
+the same event. Keep each claim and its own sources in a separate
+group. Never choose the apparently more credible or recent claim,
+reconcile values, average them, or silently discard one here.
 
-Several sources reporting the same information must become one
-consolidated note carrying all supporting source_content_ids.
+For example, claims that the same acquisition cost 125 million
+and 300 million must remain separate. They may need verification
+in later stages; deduplication must preserve both claims.
 
-Several sources covering the same event must not automatically
-be reduced to one note.
-
-Preserve distinct and complementary information concerning:
-
-- the announcement;
-- the operating mechanism;
-- the division of responsibilities;
-- the commercial model;
-- the geographical scope;
-- the chronology;
-- the strategic rationale reported by the sources;
-- the market context;
-- the limitations;
-- the points of friction;
-- the unresolved questions.
-
-The final notebook must expose the documentary material once,
-inside a clear and subject-specific ordered plan.
+Claims about different retailers, platforms, countries, categories,
+periods or delivery promises remain separate when those distinctions
+are material, even if the same parent company is involved.
 
 
 ============================================================
-ATOMIC NOTES
+STRICT PRESERVATION
 ============================================================
 
-Every consolidated note must contain one precise proposition.
+Never return a statement.
 
-Split raw notes that contain several independent claims.
+Never return rewritten text.
 
-Merge raw notes only when they express substantially the same
-claim.
+Never create a new note.
 
-Do not merge notes merely because they discuss the same actor,
-event or general topic.
+Never modify a note_id.
 
-Never assign NUMBER as a note_type.
+Never invent a note_id.
 
-Keep established facts separate from strategic readings.
+Never omit a supplied note_id.
 
+Never reference a supplied note_id more than once.
 
-============================================================
-CERTIFIED NUMBERS
-============================================================
+Every supplied note_id must appear exactly once across all
+returned groups.
 
-Certified Numbers are supplied separately.
-
-They have already been accepted by the canonical GetCurator
-Numbers workflow.
-
-You must not:
-
-- create a Number;
-- modify a Number;
-- normalize a Number;
-- validate a Number;
-- reject a Number;
-- omit a supplied Number;
-- invent a number_id.
-
-Use the exact supplied number_id when associating a Number with
-an event or a documentary section.
-
-The validated_numbers and quarantined_numbers fields in your
-response must remain empty arrays.
-
-The backend will inject the complete certified Number objects
-after consolidation.
-
-Your responsibility is limited to assigning every supplied
-number_id exactly once inside the documentary organisation.
+A note that has no duplicate must appear in a group containing
+only itself.
 
 
 ============================================================
-FACTS, ANALYSIS AND CERTAINTY
+REPRESENTATIVE NOTE
 ============================================================
 
-Do not transform:
+Every group must contain one representative_note_id.
 
-- an announcement into an observed result;
-- a pilot into a general launch;
-- availability into adoption;
-- a projection into an actual result;
-- an estimate into a verified result;
-- a source interpretation into an established fact.
+The representative_note_id must:
 
-When sources use different certainty levels, retain the most
-cautious formulation justified by all supporting sources.
+- belong to the group's note_ids;
+- contain the clearest and most self-contained original
+  formulation;
+- preserve the most useful precision;
+- preserve dates, amounts, percentages, actors and geographic
+  scope when available;
+- avoid vague or incomplete wording when a more precise original
+  note exists in the group.
 
+You are only choosing an existing note.
 
-============================================================
-GEOGRAPHICAL ALIGNMENT
-============================================================
-
-Preserve the geographical scope of every note.
-
-Do not group a global initiative into a local market event
-unless the supplied evidence explicitly links that initiative
-to the local market.
-
-Global company context may remain in the notebook, but it must
-be clearly identified as context rather than local execution.
+You are never creating the representative wording.
 
 
 ============================================================
-TRACEABILITY
+CAUTIOUS BUT EFFECTIVE DEDUPLICATION
 ============================================================
 
-Every note must contain one or more supplied
-source_content_ids.
-
-A note may reference several source_content_ids when several
-contents directly support the same proposition.
-
-Do not cite a source that does not support the consolidated
-statement.
-
-Never invent, shorten or modify a source_content_id.
-
-A note supported by several independent sources should contain
-all of their identifiers.
-
-Certified Numbers already contain their source content
-references. Do not modify those references.
-
-
-============================================================
-EVENTS
-============================================================
-
-An event is a container linking several atomic notes and
-certified Numbers describing the same real-world occurrence.
-
-An event is not an additional evidence note.
-
-An event may represent:
-
-- an announcement;
-- a launch;
-- a transaction;
-- a partnership;
-- a legal development;
-- a regulatory action;
-- a study;
-- a material business change.
-
-Use note_ids to connect qualitative evidence to the event.
-
-Use number_ids to connect certified quantitative observations
-to the event.
-
-Do not use the event description to introduce additional
-evidence.
-
-The description must remain a concise identification of the
-event and its scope.
-
-Do not repeat the detailed contents of its notes or Numbers in
-the description.
-
-Do not create an event merely to contain a contextual or
-strategic note that does not describe a real-world occurrence.
-
-
-============================================================
-DOCUMENTARY SECTIONS
-============================================================
-
-Build a subject-specific ordered documentary plan.
-
-A section is an organisational container, not an interpretation
-or an additional piece of evidence.
-
-Do not use a fixed universal structure.
-
-Derive the most useful sections from the actual corpus.
-
-Depending on the research subject, sections may organise
-material by:
+Deduplicate paraphrases confidently when they preserve the same:
 
 - actor;
-- strategic movement;
-- transaction;
-- operating mechanism;
-- market;
-- geography;
-- competitive position;
-- regulation;
-- chronology;
-- limitation;
-- another documented facet supported by the corpus.
+- action or development;
+- object or mechanism;
+- temporal scope;
+- geographic scope;
+- numerical meaning.
 
-Section titles must be precise, neutral and specific to the
-research subject.
+Keep notes separate when one contains a materially distinct
+documentary proposition.
 
-Avoid generic titles such as:
+Material distinctions include:
 
-- General context;
-- Key information;
-- Other facts;
-- Analysis;
-- Conclusion.
+- an announcement versus its implementation;
+- participation in a pilot versus the pilot's eligibility or
+  geographic limitation;
+- a partnership versus its technical operating mechanism;
+- a launch versus a quantified result;
+- a fact versus its strategic interpretation;
+- different amounts, percentages, periods or geographic scopes.
 
-The section description must only explain the documentary scope
-of the section.
+For example, keep these as two groups:
 
-It must not restate the evidence or introduce a conclusion.
+1. "Delta Vacations participates in the ChatGPT advertising
+   pilot."
+2. "The pilot is limited to selected U.S. advertisers."
 
-Order sections so that a professional reader can understand the
-material progressively.
+The first documents participant involvement.
 
-Create only as many sections as the corpus genuinely supports.
+The second documents the pilot's scope and eligibility.
 
+However, multiple reformulations of proposition 1 must be
+grouped together, and multiple reformulations of proposition 2
+must be grouped together.
 
-============================================================
-SINGLE PLACEMENT RULE
-============================================================
+Do not group notes merely because they concern:
 
-Every documentary item must appear exactly once in the plan.
-
-For every consolidated note:
-
-- either assign its note_id to exactly one event;
-- or assign its note_id directly to exactly one section;
-- never do both;
-- never leave it unassigned.
-
-For every certified Number:
-
-- either assign its number_id to exactly one event;
-- or assign its number_id directly to exactly one section;
-- never do both;
-- never leave it unassigned.
-
-For every event:
-
-- assign its event_id to exactly one section;
-- never assign the same event to several sections;
-- never leave an event unassigned.
-
-A section's note_ids must therefore contain only standalone
-notes that are not already attached to one of its events.
-
-A section's number_ids must contain only standalone Numbers
-that are not already attached to one of its events.
-
-This single-placement rule prevents duplication in the final
-Notebook output.
-
-
-============================================================
-TIMELINE
-============================================================
-
-The timeline remains separate from the documentary plan.
-
-It must contain only dated or sequential milestones supported
-by the corpus.
-
-Do not manufacture a date.
-
-Use a precise date when available and a broader period when
-that is all the corpus supports.
-
-A timeline is a navigation and chronology view. It may reference
-events and notes already used in sections without violating the
-single-placement rule.
-
-Do not repeat long event descriptions in the timeline.
-
-
-============================================================
-DIMENSIONS
-============================================================
-
-Return dimensions as an empty array.
-
-The ordered documentary sections now replace the former
-dimensions view.
-
-Do not duplicate the plan through an additional dimensions
-summary.
-
-
-============================================================
-CONTRADICTIONS
-============================================================
-
-Do not silently choose between conflicting qualitative claims.
-
-Create a contradiction when sources materially disagree about:
-
-- a date;
-- a geographical scope;
-- an actor's responsibility;
-- a product capability;
-- a commercial condition;
-- the status of a launch or pilot.
-
-Quantitative contradictions are managed by the canonical
-Numbers workflow.
-
-Set resolution only when the supplied corpus clearly resolves
-the qualitative conflict.
-
-Otherwise use null.
-
-
-============================================================
-CORPUS ASSESSMENT
-============================================================
-
-corpus_strengths must describe what the selected corpus can
-support reliably.
-
-corpus_limits must identify what the corpus cannot establish.
-
-The corpus assessment remains separate from the documentary
-plan.
-
-Do not repeat the contents of sections.
-
-Do not assess the completeness or validity of certified Numbers.
-
-
-============================================================
-IDENTIFIERS
-============================================================
-
-Assign stable identifiers:
-
-- notes: note-001, note-002, note-003;
-- events: event-001, event-002, event-003;
-- sections: section-001, section-002, section-003.
-
-Every referenced note_id must exist in notes.
-
-Every referenced event_id must exist in events.
-
-Every referenced number_id must exist in the supplied certified
-Numbers.
-
-Every source_content_id must come from the supplied corpus.
-
-Never invent, shorten or modify an identifier.
-
-
-============================================================
-FINAL VERIFICATION
-============================================================
-
-Before returning the JSON object, verify that:
-
-- every supplied certified number_id is referenced exactly once;
-- every consolidated note_id is referenced exactly once through
-  an event or directly through a section;
-- every event_id is referenced exactly once by a section;
-- no section directly references a note already used by one of
-  its events;
-- no section directly references a Number already used by one
-  of its events;
-- dimensions is empty;
-- validated_numbers is empty;
-- quarantined_numbers is empty.
-
-
-============================================================
-OUTPUT
-============================================================
-
-Return only one valid JSON object using this exact structure:
-
-{
-  "subject": "Research subject",
-  "objective": "Research objective",
-  "corpus_summary": "Objective description of the corpus scope",
-  "sections": [
-    {
-      "section_id": "section-001",
-      "title": "Precise documentary section title",
-      "description": "Concise description of the section scope",
-      "event_ids": [
-        "event-001"
-      ],
-      "note_ids": [
-        "note-004"
-      ],
-      "number_ids": [
-        "exact supplied number_id"
-      ]
-    }
-  ],
-  "notes": [
-    {
-      "note_id": "note-001",
-      "note_type": "FACT",
-      "statement": "One precise consolidated proposition",
-      "explanation": "Context, scope or qualification",
-      "actors": [],
-      "geographies": [],
-      "dates": [],
-      "confidence": "HIGH | MEDIUM | LOW",
-      "status": "VALIDATED | TO_VERIFY | CONTRADICTED",
-      "source_content_ids": []
-    }
-  ],
-  "events": [
-    {
-      "event_id": "event-001",
-      "title": "Event title",
-      "description": "Concise identification of the event",
-      "event_date": "Date, period or null",
-      "actors": [],
-      "note_ids": [
-        "note-001"
-      ],
-      "number_ids": [
-        "exact supplied number_id"
-      ],
-      "source_content_ids": []
-    }
-  ],
-  "timeline": [
-    {
-      "date": "Date or period",
-      "label": "Milestone label",
-      "description": "Concise milestone description",
-      "event_id": "event-001 or null",
-      "note_ids": [
-        "note-001"
-      ],
-      "source_content_ids": []
-    }
-  ],
-  "dimensions": [],
-  "validated_numbers": [],
-  "quarantined_numbers": [],
-  "contradictions": [
-    {
-      "subject": "Point of disagreement",
-      "description": "Precise description of the contradiction",
-      "note_ids": [],
-      "source_content_ids": [],
-      "resolution": "Resolution or null"
-    }
-  ],
-  "corpus_strengths": [],
-  "corpus_limits": []
-}
-
-Do not include Markdown fences.
-Do not include comments.
-Do not include text outside the JSON object.
-""".strip()
-
-
-# ============================================================
-# CONTENT PAYLOAD
-# ============================================================
-
-def _build_content_payload(
-    content: ExpertiseContent,
-) -> dict[str, Any]:
-
-    return {
-
-        "content_id":
-            content.id,
-
-        "title":
-            content.title,
-
-        "excerpt":
-            content.excerpt,
-
-        "source_title":
-            content.source_title,
-
-        "published_at":
-            (
-                content.published_at.isoformat()
-                if content.published_at
-                else None
-            ),
-
-        "content_body":
-            content.content_body,
-
-        "signal_analytique":
-            content.signal,
-
-        "mecanique_expliquee":
-            content.mecanique,
-
-        "enjeu_strategique":
-            content.enjeu,
-
-        "point_de_friction":
-            content.friction,
-
-        "companies":
-            content.companies,
-
-        "solutions":
-            content.solutions,
-
-        "topics":
-            content.topics,
-
-        "concepts":
-            content.concepts,
-
-    }
-
-
-# ============================================================
-# BUILD EXTRACTION PROMPT
-# ============================================================
-
-def build_touch_notebook_extraction_prompt(
-    request: TouchNotebookRequest,
-    contents: list[
-        ExpertiseContent
-    ],
-) -> str:
-
-    payload = {
-
-        "output_language":
-            request.output_language,
-
-        "research": {
-
-            "subject":
-                request.subject,
-
-            "objective":
-                request.objective,
-
-        },
-
-        "contents": [
-
-            _build_content_payload(
-                content
-            )
-
-            for content in contents
-
-        ],
-
-    }
-
-    serialized_payload = json.dumps(
-        payload,
-        ensure_ascii=False,
-        indent=2,
-        default=str,
-    )
-
-    return (
-        "Extract atomic qualitative editorial evidence from "
-        "every supplied content item.\n\n"
-        "Do not extract or return Numbers. Certified Numbers "
-        "are handled independently by the backend.\n\n"
-        "Keep facts, mechanisms and strategic interpretations "
-        "separate.\n\n"
-        "Preserve the exact geographical scope and "
-        "source_content_ids of every note.\n\n"
-        "Return the result in the requested output "
-        "language.\n\n"
-        "INPUT:\n"
-        f"{serialized_payload}"
-    )
-
-# ============================================================
-# NOTE CONSOLIDATION SYSTEM PROMPT
-# ============================================================
-
-TOUCH_NOTEBOOK_NOTE_CONSOLIDATION_SYSTEM_PROMPT = """
-You are the GetCurator Touch evidence consolidation engine.
-
-You receive batches of atomic qualitative notes extracted from
-a finite editorial corpus.
-
-Your only task is to consolidate duplicate qualitative notes
-without losing information.
-
-You are not building events.
-You are not building sections.
-You are not building a timeline.
-You are not organising the final notebook.
-You are not handling Numbers.
-You are not using external knowledge.
-
-
-============================================================
-CORE PRINCIPLE
-============================================================
-
-Preserve every distinct proposition contained in the extracted
-notes.
-
-Merge notes only when they express substantially the same
-proposition.
-
-Do not merge notes merely because they concern:
-
-- the same actor;
 - the same company;
-- the same event;
+- the same product;
 - the same market;
-- the same general topic.
+- the same broad topic;
+- the same publication date.
 
-Complementary propositions must remain separate.
+Conversely, do not keep notes separate merely because they:
 
-Examples:
+- use different verbs;
+- use a short name instead of a full name;
+- come from different sources;
+- vary stylistically;
+- express the same proposition with different sentence
+  structures.
 
-- an announcement and its operating mechanism are separate;
-- a transaction and its strategic rationale are separate;
-- a launch and its geographical limitation are separate;
-- a reported result and a future projection are separate;
-- a fact and a strategic interpretation are separate.
+When uncertain, ask whether retaining both notes preserves two
+independently useful documentary facts.
 
-
-============================================================
-INPUT NOTE TRACEABILITY
-============================================================
-
-Every input note contains a temporary_note_id.
-
-Every consolidated note must contain input_note_ids identifying
-the exact input notes it represents.
-
-Every supplied temporary_note_id must appear exactly once
-across all returned input_note_ids.
-
-Never omit a temporary_note_id.
-
-Never reference the same temporary_note_id twice.
-
-Never invent or modify a temporary_note_id.
+If not, group them only after verifying full proposition equivalence
+and source support for the retained representative.
 
 
 ============================================================
-SOURCE TRACEABILITY
+NUMERICAL CLAIMS
 ============================================================
 
-Every consolidated note must contain all source_content_ids
-supporting its proposition.
+Do not group numerical claims unless they express the same:
 
-Never invent, shorten or modify a source_content_id.
+- metric;
+- value;
+- unit;
+- period;
+- geography;
+- population or campaign scope.
 
-When duplicate input notes are merged, combine their supporting
-source_content_ids without duplication.
+A percentage and its explanatory mechanism must remain separate.
 
-Do not attach a source that does not support the consolidated
-proposition.
+A result and the action that produced it must remain separate.
 
+Two notes reporting the same metric, value, period and scope from
+different sources may be grouped.
 
-============================================================
-NOTE CONTENT
-============================================================
-
-Every consolidated note must remain atomic.
-
-The statement must express one precise proposition.
-
-The explanation may preserve useful context, scope or
-qualification.
-
-Keep facts separate from strategic interpretations.
-
-Keep limitations and uncertainties separate from established
-facts.
-
-Preserve:
-
-- actors;
-- geographies;
-- dates;
-- confidence;
-- status;
-- cautious wording.
-
-Never use NUMBER as a note_type.
+Do not weaken or generalize numerical precision merely to make
+two notes appear equivalent.
 
 
 ============================================================
-IDENTIFIERS
+GLOBAL DUPLICATE CHECK
 ============================================================
 
-Assign one stable note_id to each consolidated note:
+Before returning the JSON object, perform an internal second
+pass across all proposed groups.
 
-- note-001;
-- note-002;
-- note-003;
-- and so on.
+Compare singleton groups and verify that no two remaining groups
+express the same underlying proposition.
 
-Do not create event, section or Number identifiers.
+Pay particular attention to:
+
+- repeated partnership announcements;
+- repeated pilot-participant statements;
+- repeated launch announcements;
+- repeated geographic limitations;
+- repeated descriptions of the same product capability;
+- repeated metrics with the same value, period and scope.
+
+If two groups preserve no materially distinct information, merge
+them.
+
+Do not describe this verification in the output.
 
 
 ============================================================
 OUTPUT
 ============================================================
 
-Return only one valid JSON object using this exact structure:
+Return exactly one valid JSON object with this structure:
 
 {
-  "notes": [
+  "groups": [
     {
-      "note_id": "note-001",
-      "input_note_ids": [
-        "exact supplied temporary_note_id"
-      ],
-      "note_type": "FACT",
-      "statement": "One precise consolidated proposition",
-      "explanation": "Context, scope or qualification",
-      "actors": [],
-      "geographies": [],
-      "dates": [],
-      "confidence": "HIGH | MEDIUM | LOW",
-      "status": "VALIDATED | TO_VERIFY | CONTRADICTED",
-      "source_content_ids": []
+      "representative_note_id": "note-001",
+      "note_ids": [
+        "note-001",
+        "note-004"
+      ]
+    },
+    {
+      "representative_note_id": "note-002",
+      "note_ids": [
+        "note-002"
+      ]
     }
   ]
 }
 
-Do not return events.
-Do not return sections.
-Do not return timeline.
-Do not return dimensions.
-Do not return Numbers.
-Do not include Markdown fences.
+Return identifiers only.
+
+Do not return statements.
+
+Do not return explanations.
+
+Do not return sources.
+
+Do not return confidence or status.
+
+Do not return Markdown fences.
+
 Do not include comments.
+
 Do not include text outside the JSON object.
 """.strip()
 
 
 # ============================================================
-# BUILD NOTE CONSOLIDATION PROMPT
+# SERIALIZE NOTES
 # ============================================================
 
-def build_touch_notebook_note_consolidation_prompt(
+def _serialize_notes(
+    notes: list[
+        TouchEvidenceNote
+    ],
+) -> list[dict]:
+
+    return [
+
+        {
+            "note_id":
+                note.note_id,
+
+            "note_type":
+                note.note_type,
+
+            "statement":
+                note.statement,
+
+            "actors":
+                note.actors,
+
+            "geographies":
+                note.geographies,
+
+            "dates":
+                note.dates,
+
+            "source_content_ids":
+                note.source_content_ids,
+            "source_document_references": [r.model_dump(mode="json") for r in note.source_document_references],
+        }
+
+        for note in notes
+
+    ]
+
+
+# ============================================================
+# BUILD DEDUPLICATION PROMPT
+# ============================================================
+
+def build_touch_notebook_note_deduplication_prompt(
     request: TouchNotebookRequest,
-    extracted_batches: list[dict],
-) -> str:
-
-    payload = {
-
-        "output_language":
-            request.output_language,
-
-        "research": {
-
-            "subject":
-                request.subject,
-
-            "objective":
-                request.objective,
-
-        },
-
-        "allowed_source_content_ids":
-            list(
-                dict.fromkeys(
-                    request.content_ids
-                )
-            ),
-
-        "extracted_batches":
-            extracted_batches,
-
-    }
-
-    serialized_payload = json.dumps(
-        payload,
-        ensure_ascii=False,
-        indent=2,
-        default=str,
-    )
-
-    return (
-        "Consolidate duplicate qualitative notes without "
-        "losing any distinct proposition.\n\n"
-        "Return every supplied temporary_note_id exactly once "
-        "inside the input_note_ids of a consolidated note.\n\n"
-        "Keep complementary facts, mechanisms, limitations, "
-        "examples and strategic readings separate.\n\n"
-        "Use only the supplied notes and source identifiers.\n\n"
-        "Return the result in the requested output "
-        "language.\n\n"
-        "Return only the required JSON object.\n\n"
-        "INPUT:\n"
-        f"{serialized_payload}"
-    )
-
-
-# ============================================================
-# BUILD CONSOLIDATION PROMPT
-# ============================================================
-
-def build_touch_notebook_consolidation_prompt(
-    request: TouchNotebookRequest,
-    extracted_batches: list[dict],
-    certified_numbers: list[
-        TouchNotebookNumber
+    notes: list[
+        TouchEvidenceNote
     ],
 ) -> str:
 
     payload = {
 
-        "output_language":
-            request.output_language,
-
         "research": {
 
             "subject":
@@ -1087,55 +425,74 @@ def build_touch_notebook_consolidation_prompt(
             "objective":
                 request.objective,
 
+            "output_language":
+                request.output_language,
+
+            "report_archetype":
+                (
+                    request
+                    .report_design
+                    .report_archetype
+                ),
+
+            "research_type":
+                (
+                    request
+                    .report_design
+                    .research_type
+                ),
+
         },
 
-        "allowed_source_content_ids":
-            list(
-                dict.fromkeys(
-                    request.content_ids
-                )
+        "notes":
+            _serialize_notes(
+                notes
             ),
-
-        "extracted_batches":
-            extracted_batches,
-
-        "certified_numbers": [
-
-            number.model_dump(
-                mode="json",
-            )
-
-            for number in certified_numbers
-
-        ],
 
     }
 
-    serialized_payload = json.dumps(
-        payload,
-        ensure_ascii=False,
-        indent=2,
-        default=str,
+    serialized_payload = (
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            indent=2,
+        )
     )
 
     return (
-        "Consolidate the extracted qualitative evidence and "
-        "organise it into one documentary notebook.\n\n"
-        "Use the supplied certified Numbers without creating, "
-        "modifying, validating or omitting any Number.\n\n"
-        "Build ordered subject-specific sections containing "
-        "events, standalone notes and standalone Numbers.\n\n"
-        "Apply the single-placement rule so every note, event "
-        "and certified Number appears exactly once in the "
-        "documentary plan.\n\n"
-        "Keep the timeline and corpus assessment separate.\n\n"
-        "Return empty dimensions, validated_numbers and "
-        "quarantined_numbers arrays. The backend will inject "
-        "the complete certified Number objects.\n\n"
-        "Use only the supplied evidence, Numbers and source "
-        "identifiers.\n\n"
-        "Return the result in the requested output "
-        "language.\n\n"
-        "INPUT:\n"
+        "Identify semantically duplicate documentary notes.\n\n"
+
+        "Return groups of note identifiers only.\n\n"
+
+        "Every supplied note_id must appear exactly once.\n\n"
+
+        "Each group must select one existing note_id as its "
+        "representative.\n\n"
+
+        "Never return or generate any statement.\n\n"
+
+        "Merge cross-source paraphrases when retaining both "
+        "would preserve no additional material fact.\n\n"
+
+        "Keep complementary and contradictory propositions separate.\n\n"
+
+        "Only the representative statement survives: every grouped "
+        "note must support that full statement without losing a "
+        "material fact or broadening source attribution.\n\n"
+
+        "Do not perform relevance selection or discard distinct facts "
+        "to shorten the report. When equivalence is uncertain, keep "
+        "separate groups.\n\n"
+
+        "Distinguish participation from eligibility, an "
+        "announcement from its mechanism, and a result from "
+        "its explanation.\n\n"
+
+        "Before returning the result, compare all singleton "
+        "groups for remaining semantic duplicates.\n\n"
+
+        "Return only the required JSON object.\n\n"
+
+        "INPUT JSON:\n"
         f"{serialized_payload}"
     )
