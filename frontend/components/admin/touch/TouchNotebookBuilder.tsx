@@ -14,6 +14,7 @@ import {
 } from "@/lib/touch";
 
 import type {
+  TouchDocumentReference,
   TouchContentDecision,
   TouchCorpusNotebook,
   TouchNotebookContribution,
@@ -38,6 +39,7 @@ type Props = {
     TouchNotebookReportDesign;
 
   selectedContentIds: string[];
+  documentReferences?: TouchDocumentReference[];
 
   decisionsByContentId: Map<
     string,
@@ -161,6 +163,7 @@ export default function TouchNotebookBuilder({
   dismissedContentIds = [],
   reportDesign,
   selectedContentIds,
+  documentReferences = [],
   decisionsByContentId,
   notebook,
   onNotebookChange,
@@ -283,7 +286,7 @@ export default function TouchNotebookBuilder({
 
     if (
       loading
-      || selectedContentIds.length === 0
+      || (selectedContentIds.length === 0 && documentReferences.length === 0)
     ) {
       return;
     }
@@ -317,7 +320,7 @@ export default function TouchNotebookBuilder({
 
     }
 
-    if (contributionCount === 0) {
+    if ((contributionCount === 0 && documentReferences.length === 0)) {
 
       setError(
         "The selected corpus does not contain "
@@ -343,6 +346,7 @@ export default function TouchNotebookBuilder({
         objective:
           objective.trim(),
 
+        document_references: documentReferences,
         content_ids:
           [...selectedContentIds],
 
@@ -585,7 +589,7 @@ export default function TouchNotebookBuilder({
   ======================================================= */
 
   if (
-    selectedContentIds.length === 0
+    (selectedContentIds.length === 0 && documentReferences.length === 0)
   ) {
 
     return (
@@ -753,7 +757,7 @@ export default function TouchNotebookBuilder({
             disabled={
               loading
               || !subject.trim()
-              || contributionCount === 0
+              || (contributionCount === 0 && documentReferences.length === 0)
               || missingContributionIds.length > 0
             }
             className="
