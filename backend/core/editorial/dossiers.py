@@ -1,4 +1,4 @@
-from uuid import uuid5, NAMESPACE_URL
+from uuid import uuid4, uuid5, NAMESPACE_URL
 from core.editorial.repository import PREFIX, _rows
 from core.editorial import dossier_contents as corpus
 from core.automation.store import Lease
@@ -6,7 +6,7 @@ from core.automation.store import Lease
 TABLE = f'{PREFIX}_DOSSIER'
 DECISIONS = f'{PREFIX}_TOPIC_DECISION'
 REVIEWS = f'{PREFIX}_WEEKLY_REVIEW'
-FIELDS = '''D.ID_DOSSIER AS id,D.ID_TOPIC AS topic_id,D.TITLE AS title,
+FIELDS = '''D.ID_DOSSIER AS id,D.ID_TOPIC AS topic_id,COALESCE(D.ORIGIN, 'WEEKLY_REVIEW') AS origin,D.TITLE AS title,
  D.DESCRIPTION AS description,D.EDITORIAL_ANGLE AS angle,D.STATUS AS status,
  D.ID_FIRST_REVIEW AS first_review_id,D.ID_LAST_REVIEW AS last_review_id,
  CAST(D.CREATED_AT AS STRING) AS created_at,CAST(D.UPDATED_AT AS STRING) AS updated_at,
@@ -44,13 +44,25 @@ def read_dossier(id):
     return result
 
 
+def create_manual(title, description, angle):
+    title = title.strip()
+    if not title or len(title) > 500:
+        raise ValueError('Titre obligatoire (500 caractères maximum).')
+    id = str(uuid4())
+    _rows(f'''INSERT INTO `{TABLE}` (ID_DOSSIER,TITLE,DESCRIPTION,EDITORIAL_ANGLE,
+      STATUS,ORIGIN,CREATED_AT,UPDATED_AT)
+      VALUES (@id,@title,@description,@angle,'ACTIVE','MANUAL',CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())''',
+      {'id':id,'title':title,'description':description,'angle':angle})
+    return read_dossier(id)
+
+
 def retain(review, topic):
     # Caller holds the topic lease. Existing paused/archived dossiers stay unchanged.
     id = identifier(topic['topic_id'])
     _rows(f'''MERGE `{TABLE}` T USING (SELECT @id id) S ON T.ID_DOSSIER=S.id
       WHEN NOT MATCHED THEN INSERT (ID_DOSSIER,ID_TOPIC,TITLE,DESCRIPTION,EDITORIAL_ANGLE,
-      STATUS,ID_FIRST_REVIEW,ID_LAST_REVIEW,CREATED_AT,UPDATED_AT)
-      VALUES (@id,@topic,@title,@description,@angle,'ACTIVE',@review,@review,CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())''',
+      STATUS,ORIGIN,ID_FIRST_REVIEW,ID_LAST_REVIEW,CREATED_AT,UPDATED_AT)
+      VALUES (@id,@topic,@title,@description,@angle,'ACTIVE','WEEKLY_REVIEW',@review,@review,CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())''',
       {'id':id,'topic':topic['topic_id'],'title':topic['title'],'description':topic.get('development') or '',
        'angle':topic.get('angle') or '', 'review':review['id']})
     enrich(review,topic)
@@ -82,7 +94,7 @@ def enrich(review, topic):
 
 
 def sync_review(review):
-    active = {r['topic_id'] for r in _rows(f"SELECT ID_TOPIC AS topic_id FROM `{TABLE}` WHERE STATUS='ACTIVE'", {})}
+    active = {r['topic_id'] for r in _rows(f"SELECT ID_TOPIC AS topic_id FROM `{TABLE}` WHERE STATUS='ACTIVE' AND ID_TOPIC IS NOT NULL", {})}
     for topic in review['dossiers']:
         if topic['topic_id'] in active:
             enrich(review,topic)
