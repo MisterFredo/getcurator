@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { DocumentEvidenceProvider, DocumentEvidenceReferences, DocumentEvidenceBibliography } from "@/components/admin/touch/TouchDocumentEvidence";
 import type {
   TouchContentCandidate,
   TouchCorpusNotebook,
@@ -435,6 +436,7 @@ function CrossReadingBlock({
             sourceNumberById
           }
         />
+<DocumentEvidenceReferences references={reading.source_document_references} />
 
       </div>
 
@@ -650,6 +652,7 @@ function EvidenceNote({
                 sourceNumberById
               }
             />
+<DocumentEvidenceReferences references={note.source_document_references} />
 
           </div>
 
@@ -797,7 +800,7 @@ function EventBlock({
    COMPONENT
 ========================================================= */
 
-export default function TouchNotebookDocument({
+function TouchNotebookDocumentBody({
   notebook,
   sources,
   periodStart,
@@ -951,7 +954,7 @@ export default function TouchNotebookDocument({
             {isFrench ? "La recherche, réalisée pour vous" : "The research, done for you"}
           </p>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 print:grid-cols-4">
-            <div><dt className="text-[10px] text-slate-600">{isFrench ? "Sources retenues" : "Sources selected"}</dt><dd className="mt-1 text-xl font-semibold text-slate-900">{sources.length}</dd></div>
+            <div><dt className="text-[10px] text-slate-600">{isFrench ? "Sources retenues" : "Sources selected"}</dt><dd className="mt-1 text-xl font-semibold text-slate-900">{sources.length + new Set((notebook.document_evidence || []).map(e => e.reference.document_id)).size}</dd></div>
             <div><dt className="text-[10px] text-slate-600">{isFrench ? "Sources citées" : "Sources cited"}</dt><dd className="mt-1 text-xl font-semibold text-slate-900">{citedSources.length}</dd></div>
             <div><dt className="text-[10px] text-slate-600">{isFrench ? "Enseignements extraits" : "Insights extracted"}</dt><dd className={`mt-1 text-xl font-semibold ${theme.text}`}>{notebook.notes.length}</dd></div>
             <div><dt className="text-[10px] text-slate-600">{isFrench ? "Chapitres" : "Chapters"}</dt><dd className="mt-1 text-xl font-semibold text-slate-900">{notebook.sections.length}</dd></div>
@@ -1066,6 +1069,7 @@ export default function TouchNotebookDocument({
                             sourceNumberById
                           }
                         />
+<DocumentEvidenceReferences references={item.source_document_references} />
         
                       </div>
         
@@ -1350,6 +1354,7 @@ export default function TouchNotebookDocument({
                           sourceNumberById
                         }
                       />
+<DocumentEvidenceReferences references={item.source_document_references} />
 
                     </div>
 
@@ -1445,6 +1450,7 @@ export default function TouchNotebookDocument({
                           sourceNumberById
                         }
                       />
+<DocumentEvidenceReferences references={contradiction.source_document_references} />
 
                     </div>
 
@@ -1614,6 +1620,7 @@ export default function TouchNotebookDocument({
           title="Sources cited in the report"
           className="print:break-before-page"
         >
+          <DocumentEvidenceBibliography />
 
           <ol
             className="
@@ -1875,4 +1882,7 @@ export default function TouchNotebookDocument({
 
   );
 
+}
+export default function TouchNotebookDocument(props: Props) {
+  return <DocumentEvidenceProvider evidence={props.notebook.document_evidence || []}><TouchNotebookDocumentBody {...props} /></DocumentEvidenceProvider>;
 }
