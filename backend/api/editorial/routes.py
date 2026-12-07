@@ -265,3 +265,49 @@ def generate_proposals(dossier_id: UUID,payload: ProposalGenerationInput,backgro
 @router.post('/dossiers/{dossier_id}/proposals/{proposal_id}')
 def edit_proposal(dossier_id: UUID,proposal_id: UUID,payload: ProposalInput):
     return {'proposals':dossier_action(proposals.edit,str(dossier_id),payload.model_dump(),str(proposal_id))}
+
+from core.editorial import dossier_search, dossier_search_jobs
+from core.touch.search_models import TouchResearchBrief, TouchConversationMessage
+from core.touch.guided_research_models import TouchGuidedResearchPlan
+
+class DossierPlanInput(BaseModel):
+    plan: TouchGuidedResearchPlan
+    history: list[TouchConversationMessage] = Field(default_factory=list)
+
+class DossierSelectionInput(BaseModel):
+    selected: list[str] = Field(default_factory=list,max_length=100)
+    dismissed: list[str] = Field(default_factory=list,max_length=100)
+
+@router.get('/dossiers/{dossier_id}/research-plan')
+def dossier_plan(dossier_id: UUID):
+    return {'state':dossier_action(dossier_search.read_plan,str(dossier_id))}
+
+@router.post('/dossiers/{dossier_id}/research-plan')
+def save_dossier_plan(dossier_id: UUID,payload: DossierPlanInput):
+    return {'state':dossier_action(dossier_search.save_plan,str(dossier_id),payload.plan,payload.history)}
+
+@router.get('/dossiers/{dossier_id}/searches')
+def dossier_search_history(dossier_id: UUID):
+    return {'searches':dossier_action(dossier_search.history,str(dossier_id))}
+
+@router.post('/dossiers/{dossier_id}/searches',status_code=202)
+def start_dossier_search(dossier_id: UUID,payload: TouchResearchBrief,background_tasks: BackgroundTasks):
+    d=str(dossier_id); j=dossier_action(dossier_search.start,d,payload)
+    background_tasks.add_task(dossier_search_jobs.run,d,j['id']); return j
+
+@router.get('/dossiers/{dossier_id}/searches/{search_id}')
+def get_dossier_search(dossier_id: UUID,search_id: UUID):
+    return dossier_action(dossier_search.read,str(dossier_id),str(search_id))
+
+@router.post('/dossiers/{dossier_id}/searches/{search_id}/resume',status_code=202)
+def resume_dossier_search(dossier_id: UUID,search_id: UUID,background_tasks: BackgroundTasks):
+    d=str(dossier_id); id=str(search_id); j=dossier_action(dossier_search.read,d,id)
+    background_tasks.add_task(dossier_search_jobs.run,d,id); return j
+
+@router.post('/dossiers/{dossier_id}/searches/{search_id}/selection')
+def select_dossier_search(dossier_id: UUID,search_id: UUID,payload: DossierSelectionInput):
+    return dossier_action(dossier_search.selection,str(dossier_id),str(search_id),payload.selected,payload.dismissed)
+
+@router.post('/dossiers/{dossier_id}/searches/{search_id}/validate')
+def validate_dossier_search(dossier_id: UUID,search_id: UUID):
+    return dossier_action(dossier_search.validate,str(dossier_id),str(search_id))
