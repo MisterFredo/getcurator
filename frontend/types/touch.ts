@@ -1097,6 +1097,8 @@ export type TouchSavedReportSummary = {
 };
 
 export type TouchSavedReport = {
+  report_type?: "MONTHLY" | "RESEARCH";
+  document_references?: TouchDocumentReference[];
   report_id: string;
   expert_id?: string | null;
   period_start?: string | null;
@@ -1110,7 +1112,10 @@ export type TouchSavedReport = {
   content_ids: string[];
   contributions: TouchNotebookContribution[];
   sources: Array<{
-    content_id: string;
+    content_id: string | null;
+    source_type?: "PDF" | "NEWS";
+    document_id?: string;
+    pages?: number[];
     title: string | null;
     original_title: string | null;
     source_name: string | null;
