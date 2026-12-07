@@ -117,6 +117,7 @@ export type UseTouchGuidedResearchResult = {
     entities: TouchEntityReference[],
   ) => void;
 
+  restoreGuidedResearch: (plan: TouchGuidedResearchPlan, history: TouchConversationMessage[]) => void;
   resetGuidedResearch:
     () => void;
 };
@@ -605,6 +606,12 @@ export function useTouchGuidedResearch():
     );
 
 
+  const restoreGuidedResearch = useCallback((plan: TouchGuidedResearchPlan, history: TouchConversationMessage[]) => {
+    setPlan(plan); setConversationHistory(history); setStarted(true); setPhase("PLAN_READY");
+    setQuestions([]); setMissingInformation(plan.missing_information); setReadyForSearch(plan.ready_for_search);
+    setError(null); setWarning(null);
+  }, []);
+
   return {
 
     loading,
@@ -632,6 +639,7 @@ export function useTouchGuidedResearch():
     updatePlan,
     applyResolvedEntities,
 
+    restoreGuidedResearch,
     resetGuidedResearch,
 
   };
