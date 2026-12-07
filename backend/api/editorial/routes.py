@@ -324,3 +324,32 @@ def start_enrichment(review_id: UUID,background_tasks: BackgroundTasks):
     _read_weekly_review(review_id)
     background_tasks.add_task(dossier_enrichment.run,str(review_id))
     return {'status':'REQUESTED'}
+
+from core.editorial import dossier_documents
+
+class DocumentDecision(BaseModel):
+    key: str
+    status: Literal['SELECTED','DISMISSED']
+
+@router.get('/dossiers/{dossier_id}/documents')
+def dossier_documents_list(dossier_id: UUID):
+    d=str(dossier_id)
+    return {'corpus':dossier_action(dossier_documents.corpus,d),'jobs':dossier_action(dossier_documents.history,d)}
+
+@router.post('/dossiers/{dossier_id}/documents/search',status_code=202)
+def dossier_document_start(dossier_id: UUID,background_tasks: BackgroundTasks):
+    d=str(dossier_id); j=dossier_action(dossier_documents.start,d)
+    background_tasks.add_task(dossier_documents.run,d,j['id']); return j
+
+@router.get('/dossiers/{dossier_id}/documents/search/{job_id}')
+def dossier_document_read(dossier_id: UUID,job_id: UUID):
+    return dossier_action(dossier_documents.read,str(dossier_id),str(job_id))
+
+@router.post('/dossiers/{dossier_id}/documents/search/{job_id}/resume',status_code=202)
+def dossier_document_resume(dossier_id: UUID,job_id: UUID,background_tasks: BackgroundTasks):
+    d=str(dossier_id); j=str(job_id); state=dossier_action(dossier_documents.read,d,j)
+    background_tasks.add_task(dossier_documents.run,d,j); return state
+
+@router.post('/dossiers/{dossier_id}/documents/search/{job_id}/decision')
+def dossier_document_decide(dossier_id: UUID,job_id: UUID,payload: DocumentDecision):
+    return {'corpus':dossier_action(dossier_documents.decide,str(dossier_id),str(job_id),payload.key,payload.status)}
