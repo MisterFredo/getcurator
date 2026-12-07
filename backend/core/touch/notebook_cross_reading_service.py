@@ -1,3 +1,4 @@
+from core.touch.notebook_sources import merge_document_references, reference_key
 import re
 
 from typing import (
@@ -527,6 +528,11 @@ def _build_cross_reading_items(
                 source_content_ids=(
                     source_content_ids
                 ),
+
+                source_document_references=merge_document_references([
+                    ref for note_id in note_ids
+                    for ref in notes_by_id[note_id].source_document_references
+                ]),
 
                 confidence=(
                     reading.confidence
