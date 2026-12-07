@@ -376,3 +376,7 @@ def proposal_study_context(dossier_id: UUID, proposal_id: UUID):
 @router.post('/dossiers/{dossier_id}/proposals/{proposal_id}/study/contributions')
 def proposal_study_contributions(dossier_id: UUID, proposal_id: UUID):
     return dossier_action(study_service.extract_next, str(dossier_id), str(proposal_id))
+
+@router.post('/dossiers/{dossier_id}/proposals/{proposal_id}/study/generate')
+def generate_proposal_study(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(study_service.generate, str(dossier_id), str(proposal_id))
