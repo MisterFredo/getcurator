@@ -356,3 +356,14 @@ def dossier_document_resume(dossier_id: UUID,job_id: UUID,background_tasks: Back
 @router.post('/dossiers/{dossier_id}/documents/search/{job_id}/decision')
 def dossier_document_decide(dossier_id: UUID,job_id: UUID,payload: DocumentDecision):
     return {'corpus':dossier_action(dossier_documents.decide,str(dossier_id),str(job_id),payload.key,payload.status)}
+
+# Manual Study preparation — no generation.
+from core.editorial import study_service
+
+@router.post('/dossiers/{dossier_id}/proposals/{proposal_id}/study')
+def prepare_proposal_study(dossier_id: UUID, proposal_id: UUID):
+    return {'study': dossier_action(study_service.prepare, str(dossier_id), str(proposal_id))}
+
+@router.get('/dossiers/{dossier_id}/proposals/{proposal_id}/study')
+def read_proposal_study(dossier_id: UUID, proposal_id: UUID):
+    return {'study': dossier_action(study_service.read, str(dossier_id), str(proposal_id))}
