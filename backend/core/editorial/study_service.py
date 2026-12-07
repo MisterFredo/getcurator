@@ -94,3 +94,59 @@ def extract_next(dossier, proposal_id):
         state = {'decisions':[decisions[i] for i in ids if i in decisions], 'error':error}
         _rows(f"UPDATE `{proposals.TABLE}` SET STUDY_STATE=PARSE_JSON(@state), UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@d AND ID_PROPOSAL=@id AND STATUS='IN_PRODUCTION'", {'d':dossier,'id':proposal_id,'state':json.dumps(state,ensure_ascii=False)})
         return context(dossier, proposal_id)
+
+
+def _saved_report(p):
+    from core.touch.notebook_report_service import get_touch_report
+    report = get_touch_report(p['production_id'])
+    if report is None:
+        return None
+    if (report['report_type'] != 'RESEARCH'
+        or report['subject'] != p['title'].strip()
+        or report['output_language'].lower() != p['language'].lower()
+        or set(report['content_ids']) != set(p['content_ids'] or [])
+        or {proposals.refkey(r) for r in report['document_references']} != {proposals.refkey(r) for r in p['document_references']}):
+        raise ValueError('Le rapport réservé ne correspond pas au corpus de la proposition.')
+    return report
+
+
+def generate(dossier, proposal_id):
+    """Explicit generation only. Recover a saved report before any new LLM call."""
+    from core.touch.notebook_models import TouchNotebookRequest
+    from core.touch.notebook_service import build_touch_notebook
+    with Lease('editorial-proposals/'+dossier):
+        p = read(dossier, proposal_id)
+        report = _saved_report(p)
+        if report is None:
+            if p['status'] == 'PRODUCED':
+                raise ValueError('Rapport associé introuvable. Intervention nécessaire.')
+            ctx = context(dossier, proposal_id)
+            if not ctx['ready']:
+                raise ValueError('Extraction des contributions incomplète.')
+            ids = list(dict.fromkeys(p['content_ids'] or []))
+            decisions = {d['content_id']: d['key_contributions'] for d in ctx['decisions']}
+            objective = '\n'.join(filter(None, [p.get('angle'), p.get('instructions')])) or p['title']
+            request = TouchNotebookRequest.model_validate({
+                'report_id': p['production_id'], 'subject': p['title'],
+                'objective': objective, 'output_language': p['language'].lower(),
+                'content_ids': ids, 'document_references': p['document_references'],
+                'contributions': [{'content_id': i, 'statements': decisions[i]} for i in ids],
+                'report_design': {'research_type': 'TOPIC', 'central_question': p.get('angle') or p['title'],
+                    'scope_summary': p.get('rationale') or '',
+                    'axes': [{'axis_id': str(i+1), 'axis_type': 'OTHER', 'label': a['statement'],
+                              'objective': 'Investigate this proposed angle using source evidence only.'} for i,a in enumerate(p['arguments'])],
+                    'editorial_cautions': ['Proposed arguments are investigation axes, not established facts.'],
+                    'missing_information': p['missing_elements']},
+            })
+            outcome = build_touch_notebook(request=request)
+            if outcome.status != 'GENERATED' or outcome.report_id != p['production_id']:
+                raise ValueError(outcome.error or 'Le rapport Touch n’a pas été enregistré.')
+            report = _saved_report(p)
+            if report is None:
+                raise ValueError('Rapport Touch non retrouvé après enregistrement.')
+        if p['status'] != 'PRODUCED':
+            _rows(f"UPDATE `{proposals.TABLE}` SET STATUS='PRODUCED', UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@d AND ID_PROPOSAL=@id AND ID_PRODUCTION=@production AND STATUS='IN_PRODUCTION'", {'d':dossier,'id':proposal_id,'production':p['production_id']})
+        result = context(dossier, proposal_id)
+        if result['study']['status'] != 'PRODUCED':
+            raise ValueError('Rattachement non confirmé. Réessaie sans régénérer le rapport.')
+        return result
