@@ -1,4 +1,4 @@
-import type { TouchCorpusNotebook, TouchContentCandidate } from "@/types/touch";
+import type { TouchCorpusNotebook, TouchContentCandidate, TouchDocumentReference } from "@/types/touch";
 import type { DocumentPage } from "@/types/production-document";
 import type { RenderableDocument } from "@/components/admin/production/ProductionDocumentPreview";
 
@@ -35,7 +35,11 @@ export function buildTouchPresentation(options: TouchPresentationOptions): Rende
   const sources: RenderableDocument["sources"] = [];
   const pages: DocumentPage[] = [];
   const metadata = new Map(options.sources.map(s => [s.content_id, s]));
-  const addReference = (pointer: string, quote: string, contentIds: string[]): string[] => {
+  const referenceKey = (r: TouchDocumentReference) => JSON.stringify([r.document_id, r.topic_id, r.unit_id]);
+  const unitKey = (r: TouchDocumentReference) => JSON.stringify([r.document_id, r.unit_id]);
+  const evidence = new Map((n.document_evidence || []).map((entry, index) => [referenceKey(entry.reference), { entry, index }]));
+  const documentIds = new Map<string, string>();
+  const addReference = (pointer: string, quote: string, contentIds: string[], documentRefs: TouchDocumentReference[] = []): string[] => {
     // One reference for each exact notebook passage and cited article.
     // A notebook snapshot has no report ID/version here; neither is fabricated.
     const ids: string[] = [];
@@ -46,7 +50,22 @@ export function buildTouchPresentation(options: TouchPresentationOptions): Rende
         label: source ? unique([source.title, source.source_title, source.published_at?.slice(0, 10) || ""]).join(" · ") : contentId });
       ids.push(id);
     }
-    return ids;
+    for (const ref of documentRefs) {
+      const resolved = evidence.get(referenceKey(ref));
+      if (!resolved) throw new Error(`Missing frozen PDF evidence: ${referenceKey(ref)}`);
+      const key = unitKey(ref);
+      let id = documentIds.get(key);
+      if (!id) {
+        const { entry, index } = resolved;
+        const field = entry.quote.trim() ? "quote" : "fact";
+        id = `S${sources.length + 1}`;
+        sources.push({ id, json_pointer: `/notebook/document_evidence/${index}/${field}`,
+          quote: entry[field], content_id: null, label: `${entry.document_title} · p. ${entry.page}` });
+        documentIds.set(key, id);
+      }
+      ids.push(id);
+    }
+    return unique(ids);
   };
   const page = (layout: DocumentPage["layout"], title: string, blocks: Block[], paragraphs: string[] = []) => {
     pages.push({ page_id: `touch-page-${pages.length + 1}`, layout, title,
@@ -67,7 +86,7 @@ export function buildTouchPresentation(options: TouchPresentationOptions): Rende
   page("COVER", title, [], [n.objective].filter(Boolean));
 
   const summary = (n.executive_summary || []).map((item, i) => ({ text: item.statement,
-    refs: addReference(`/notebook/executive_summary/${i}/statement`, item.statement, item.source_content_ids) }));
+    refs: addReference(`/notebook/executive_summary/${i}/statement`, item.statement, item.source_content_ids, item.source_document_references) }));
   paginate("SUMMARY", fr ? "À retenir" : "Key takeaways", summary);
   const noteIndex = new Map(n.notes.map((item, i) => [item.note_id, i]));
   const events = new Map(n.events.map(item => [item.event_id, item]));
@@ -80,7 +99,7 @@ export function buildTouchPresentation(options: TouchPresentationOptions): Rende
     const context = unique([...item.actors, ...item.geographies, ...item.dates]);
     const caution = [item.confidence === "LOW" ? (fr ? "Confiance faible" : "Low confidence") : "",
       item.status !== "VALIDATED" ? item.status : ""].filter(Boolean).join(" · ");
-    const refs = addReference(`/notebook/notes/${i}/statement`, item.statement, item.source_content_ids);
+    const refs = addReference(`/notebook/notes/${i}/statement`, item.statement, item.source_content_ids, item.source_document_references);
     // Preserve the full explanation and context, including all numerical qualifiers.
     return { text: [item.statement, item.explanation, context.length ? `(${context.join(" · ")})` : "",
       caution ? `⚠ ${caution}` : ""].filter(Boolean).join("\n"), refs };
@@ -100,14 +119,14 @@ export function buildTouchPresentation(options: TouchPresentationOptions): Rende
     collect(n.notes.filter(item => !displayed.has(item.note_id)).map(item => item.note_id)));
   for (const [i, reading] of Array.from((n.cross_readings || []).entries())) {
     page("ANALYSIS", reading.title, [{ text: `${reading.statement}\n(${reading.reading_type} · ${reading.confidence})`,
-      refs: addReference(`/notebook/cross_readings/${i}/statement`, reading.statement, reading.source_content_ids) }]);
+      refs: addReference(`/notebook/cross_readings/${i}/statement`, reading.statement, reading.source_content_ids, reading.source_document_references) }]);
   }
   paginate("ANALYSIS", fr ? "Chronologie" : "Timeline", n.timeline.map((item, i) => ({
     text: [item.date, item.label, item.description].filter(Boolean).join(" — "),
-    refs: addReference(`/notebook/timeline/${i}/label`, item.label, item.source_content_ids) })));
+    refs: addReference(`/notebook/timeline/${i}/label`, item.label, item.source_content_ids, item.source_document_references) })));
   paginate("ANALYSIS", fr ? "Divergences entre sources" : "Source discrepancies", n.contradictions.map((item, i) => ({
     text: [item.subject, item.description, item.resolution].filter(Boolean).join("\n"),
-    refs: addReference(`/notebook/contradictions/${i}/description`, item.description, item.source_content_ids) })));
+    refs: addReference(`/notebook/contradictions/${i}/description`, item.description, item.source_content_ids, item.source_document_references) })));
   paginate("ANALYSIS", fr ? "Périmètre et limites" : "Scope and limitations", [
     ...n.corpus_strengths.map(text => ({ text: `${fr ? "Point fort" : "Strength"} — ${text}`, refs: [] })),
     ...n.corpus_limits.map(text => ({ text: `${fr ? "Limite" : "Limitation"} — ${text}`, refs: [] })),
