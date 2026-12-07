@@ -110,6 +110,16 @@ function Bars({weeks}: {weeks: Dossier["weeks"]}) {
     </div>)}
   </div>;
 }
+function Enrichment({id}: {id:string}) {
+  const [state,setState]=useState<{status:string;targets:string[];results:Record<string,{status:string;integrated?:number;error?:string}>}|null>(null);
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const url=`/editorial/weekly-reviews/${encodeURIComponent(id)}/enrichment`;
+  useEffect(()=>{let alive=true;let pending=false;async function refresh(){if(pending)return;pending=true;try{const result=await api.get(url);if(alive)setState(result);}catch(e){if(alive)setError(String(e));}finally{pending=false;}}void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{alive=false;clearInterval(timer);};},[url]);
+  const results=Object.values(state?.results??{});
+  return <section className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-semibold">Enrichissement des dossiers actifs</h2><p className="text-sm">{state?.status??"Chargement"} · {results.length}/{state?.targets.length??0} dossiers · {results.reduce((n,r)=>n+(r.integrated??0),0)} contenus intégrés</p><button className="rounded border px-3 py-2 text-sm" disabled={busy||state?.status==="COMPLETED"} onClick={async()=>{setBusy(true);setError("");try{await api.post(url,{});}catch(e){setError(String(e));}finally{setBusy(false);}}}>Lancer / reprendre l’enrichissement</button>{error&&<p className="text-red-700">{error}</p>}{results.filter(r=>r.error).map((r,i)=><p key={i} className="text-red-700 text-sm">{r.error}</p>)}</section>;
+}
+
 export default function WeeklyReviewPage() {
   const [history,setHistory] = useState<HistoryEntry[]>([]);
   const [review,setReview] = useState<Review>();
@@ -213,6 +223,7 @@ export default function WeeklyReviewPage() {
     {busy&&<p role="status" className="text-sm text-slate-600">Chargement ou génération en cours…</p>}{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
     {!review&&!busy&&<p className={panel}>Aucune revue affichée. Génère une revue ou ouvre une revue enregistrée.</p>}
     {review&&<>
+      <Enrichment key={review.id} id={review.id}/>
       <section className={panel}><h2 className="font-semibold">Revue du {formatDay(review.end)}</h2><p className="text-sm text-slate-600">{formatDay(review.start)} – {formatDay(review.end)} · {review.weeks}/4 semaines · {review.edition_count} Editorial · {review.topic_count} sujets candidats</p>{review.previous_review_end&&<p className="text-xs text-slate-500">Référence : {formatDay(review.previous_review_end)}</p>}{comparisonError&&<p className="text-xs text-amber-800">Comparaison indisponible : {comparisonError}</p>}{review.days_without_editions.length>0&&<details className="mt-2 text-sm text-amber-800"><summary>{review.days_without_editions.length} jours sans édition terminée</summary>{review.days_without_editions.join(", ")}</details>}</section>
       <div className="flex flex-wrap gap-2">{([['PENDING','À examiner'],['RETAINED','Retenus'],['DISMISSED','Dismissés']] as const).map(([id,label])=><button key={id} aria-pressed={decisionFilter===id} className={`${button} ${decisionFilter===id?"bg-blue-50 font-semibold":""}`} onClick={()=>setDecisionFilter(id)}>{label} · {review.dossiers.filter(d=>(d.decision_status??"PENDING")===id).length}</button>)}</div>
       <div className="grid grid-cols-3 gap-3">{categories.map(c=><button key={c.id} aria-pressed={filter===c.id} onClick={()=>setFilter(filter===c.id?"all":c.id)} className={`${panel} text-left ${filter===c.id?"ring-2 ring-ratecard-blue":""}`}><span className="block text-2xl font-semibold">{review.dossiers.filter(d=>d.status===c.id && (d.decision_status??"PENDING")===decisionFilter).length}</span><span className="text-sm">{c.label}</span></button>)}</div>
