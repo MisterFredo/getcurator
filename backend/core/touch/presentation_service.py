@@ -83,7 +83,7 @@ def _generation_input(snapshot):
                           "note_ids": event.get("note_ids", [])}
                          for index, event in enumerate(notebook.get("events", []))],
         "evidence": [{"id": source["id"], "pointer": source["json_pointer"],
-                      "text": source["quote"]} for source in snapshot["evidence"]],
+                      "text": source["quote"], **({"attribution": source["label"]} if source["content_id"] is None else {})} for source in snapshot["evidence"]],
     }
 
 
@@ -126,7 +126,9 @@ def snapshot_hash(payload):
 
 def build_evidence(report):
     evidence = []
-    saved = {s["content_id"]: s for s in report.get("sources", [])}
+    saved = {s["content_id"]: s for s in report.get("sources", []) if s.get("content_id")}
+    documentary = {tuple(e["reference"][k] for k in ("document_id", "topic_id", "unit_id")): e
+                   for e in report["notebook"].get("document_evidence", [])}
     fields = {"notes": ("statement", "explanation"), "events": ("title", "description"),
               "executive_summary": ("statement",), "cross_readings": ("title", "statement"),
               "timeline": ("label", "description"), "contradictions": ("subject", "description", "resolution")}
@@ -134,6 +136,16 @@ def build_evidence(report):
         for i, item in enumerate(report["notebook"].get(collection, [])):
             content_id = next((cid for cid in item.get("source_content_ids", []) if cid in saved), None)
             label = str((saved.get(content_id) or {}).get("title") or report["subject"])[:300]
+            refs = item.get("source_document_references", [])
+            if refs:
+                # Preserve the note pointer for chapter coverage. Attribute
+                # documentary-derived prose to its frozen underlying pages.
+                entries = [documentary[tuple(r[k] for k in ("document_id", "topic_id", "unit_id"))] for r in refs]
+                labels = list(dict.fromkeys(f'{e["document_title"]} · p. {e["page"]}' for e in entries))
+                if content_id:
+                    labels.insert(0, label)
+                label = " ; ".join(labels)[:300]
+                content_id = None
             for name in names:
                 text = item.get(name)
                 if not isinstance(text, str) or not text.strip():
@@ -153,6 +165,24 @@ def build_evidence(report):
                             "json_pointer": f"/notebook/{collection}/{i}/{name}", "quote": quote,
                             "content_id": content_id, "label": label})
                     start = stop
+    # Original documentary passages are independently citable; note pointers
+    # remain available for the existing chapter coverage validator.
+    seen = set()
+    for i, entry in enumerate(report["notebook"].get("document_evidence", [])):
+        ref = entry["reference"]
+        key = (ref["document_id"], ref["unit_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        for field in ("fact", "quote"):
+            text = entry.get(field) or ""
+            for start in range(0, len(text), 1100):
+                quote = text[start:start + 1100]
+                if quote.strip():
+                    evidence.append({"id": f"S{len(evidence)+1:04d}", "report_id": report["report_id"],
+                        "report_version": report["version_number"],
+                        "json_pointer": f"/notebook/document_evidence/{i}/{field}", "quote": quote,
+                        "content_id": None, "label": f'{entry["document_title"]} · p. {entry["page"]}'[:300]})
     return evidence
 
 
@@ -217,6 +247,14 @@ def validate_result(text, snapshot):
         ]
     )
     validate_against_corpus(result.document, corpus)
+    # The shared validator resets labels for null content_id. Restore only
+    # documentary labels from the already validated frozen registry.
+    for source in result.document.sources:
+        pointer = source.json_pointer.split("/")
+        if source.content_id is None and len(pointer) == 5 and pointer[1] == "notebook":
+            item = report["notebook"][pointer[2]][int(pointer[3])]
+            if pointer[2] == "document_evidence" or item.get("source_document_references"):
+                source.label = evidence[source.id]["label"]
 
     sources = {source.id: source for source in result.document.sources}
     pages = {page.page_id: page for page in result.document.pages}
