@@ -7,6 +7,7 @@ from typing import (
 
 from core.touch.evaluation_prompt import (
     TOUCH_EVALUATION_SYSTEM_PROMPT,
+    EDITORIAL_STUDY_INSTRUCTIONS,
     build_touch_evaluation_prompt,
 )
 
@@ -581,6 +582,7 @@ def _evaluate_candidate_batch(
     ],
     model: Optional[str],
     max_attempts: int,
+    editorial_study: bool = False,
 ) -> TouchCandidateEvaluationResult:
 
     original_prompt = (
@@ -596,6 +598,9 @@ def _evaluate_candidate_batch(
 
         )
     )
+
+    if editorial_study:
+        original_prompt = EDITORIAL_STUDY_INSTRUCTIONS + "\n\n" + original_prompt
 
     prompt = original_prompt
 
@@ -708,6 +713,7 @@ def evaluate_touch_candidates(
     batch_size: int = (
         DEFAULT_TOUCH_EVALUATION_BATCH_SIZE
     ),
+    editorial_study: bool = False,
 ) -> tuple[
     TouchCandidateEvaluationResult,
     list[str],
@@ -762,6 +768,7 @@ def evaluate_touch_candidates(
 
                     model=model,
 
+                    editorial_study=editorial_study,
                     max_attempts=(
                         DEFAULT_TOUCH_EVALUATION_ATTEMPTS
                     ),
