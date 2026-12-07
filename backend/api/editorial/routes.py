@@ -172,11 +172,13 @@ def update_decision(review_id: UUID, topic_id: UUID, payload: DecisionRequest):
 
 from core.editorial import dossiers, dossier_jobs
 
-class DossierUpdate(BaseModel):
+class DossierCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1,max_length=500)
     description: str = Field(default="",max_length=20000)
     angle: str = Field(default="",max_length=20000)
+
+class DossierUpdate(DossierCreate):
     status: Literal["ACTIVE","PAUSED","ARCHIVED"]
 
 class DossierContentUpdate(BaseModel):
@@ -193,6 +195,10 @@ def dossier_action(call,*args):
 @router.get("/dossiers")
 def list_dossiers(limit: int=Query(100,ge=1,le=100),offset: int=Query(0,ge=0)):
     return {"dossiers":dossier_action(dossiers.list_dossiers,limit,offset)}
+
+@router.post("/dossiers", status_code=201)
+def create_dossier(payload: DossierCreate):
+    return dossier_action(dossiers.create_manual,payload.title,payload.description,payload.angle)
 
 @router.get("/dossiers/backfill")
 def backfill_status():
