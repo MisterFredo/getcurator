@@ -1,3 +1,4 @@
+from core.touch.notebook_sources import merge_document_references, reference_key
 from datetime import datetime
 
 from core.touch.notebook_models import (
@@ -1084,9 +1085,14 @@ def validate_notebook(
     # NOTES
     # ========================================================
 
+    document_keys = {reference_key(e.reference) for e in notebook.document_evidence}
+
     for note in notebook.notes:
 
-        if not note.source_content_ids:
+        if {reference_key(r) for r in note.source_document_references} - document_keys:
+            raise ValueError(f"Référence PDF inconnue : {note.note_id}")
+
+        if not note.source_content_ids and not note.source_document_references:
 
             raise ValueError(
                 "Une note ne possède aucune source : "
@@ -1564,6 +1570,13 @@ def validate_executive_summary(
             ].source_content_ids
         }
 
+        expected_document_keys = {
+            reference_key(ref) for note_id in item.note_ids
+            for ref in notes_by_id[note_id].source_document_references
+        }
+        if {reference_key(ref) for ref in item.source_document_references} != expected_document_keys:
+            raise ValueError(f"Sources PDF incohérentes : {item.summary_id}")
+
         if (
             set(item.source_content_ids)
             != expected_source_ids
@@ -1606,9 +1619,37 @@ def prepare_notebook(
         )
     )
 
+    repaired = _restore_document_provenance(repaired)
+
     validate_notebook(
         repaired,
         allowed_content_ids,
     )
 
     return repaired
+
+def _restore_document_provenance(notebook):
+    """Derive documentary references from retained notes, never from inference."""
+    notes = {note.note_id: note for note in notebook.notes}
+
+    def refs(ids):
+        return merge_document_references([
+            ref for note_id in ids if note_id in notes
+            for ref in notes[note_id].source_document_references
+        ])
+
+    events = [event.model_copy(update={
+        "source_document_references": refs(event.note_ids),
+    }) for event in notebook.events]
+    event_map = {event.event_id: event for event in events}
+    timeline = [item.model_copy(update={
+        "source_document_references": merge_document_references(
+            refs(item.note_ids) + (event_map[item.event_id].source_document_references
+                                  if item.event_id in event_map else [])
+        ),
+    }) for item in notebook.timeline]
+    contradictions = [item.model_copy(update={
+        "source_document_references": refs(item.note_ids),
+    }) for item in notebook.contradictions]
+    return notebook.model_copy(update={"events": events, "timeline": timeline,
+                                       "contradictions": contradictions})
