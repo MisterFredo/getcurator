@@ -24,6 +24,8 @@ from core.touch.notebook_utils import (
     unique_ids,
 )
 
+from core.touch.notebook_sources import reference_key, merge_document_references
+
 from utils.llm import (
     run_llm_json,
 )
@@ -231,7 +233,10 @@ def _validate_input_notes(
         request.content_ids
     )
 
+    allowed_documents = {reference_key(r) for r in request.document_references}
     for note in notes:
+        if not {reference_key(r) for r in note.source_document_references} <= allowed_documents:
+            raise ValueError("Référence documentaire extérieure au corpus")
 
         if not note.note_id.strip():
 
@@ -248,7 +253,7 @@ def _validate_input_notes(
                 f"{note.note_id}"
             )
 
-        if not note.source_content_ids:
+        if not (note.source_content_ids or note.source_document_references):
 
             raise ValueError(
                 "Une contribution ne possède "
@@ -772,6 +777,9 @@ def _build_deduplicated_notes(
 
                     "source_content_ids":
                         source_content_ids,
+                    "source_document_references": merge_document_references(
+                        r for note in member_notes for r in note.source_document_references
+                    ),
 
                 },
             )
