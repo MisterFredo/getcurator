@@ -1086,6 +1086,24 @@ def validate_notebook(
     # ========================================================
 
     document_keys = {reference_key(e.reference) for e in notebook.document_evidence}
+    if len(document_keys) != len(notebook.document_evidence):
+        raise ValueError("Snapshot documentaire ambigu.")
+    if document_keys:
+        derived = _restore_document_provenance(notebook)
+        for collection in ("events", "timeline", "contradictions"):
+            for item, expected in zip(getattr(notebook, collection), getattr(derived, collection)):
+                if {reference_key(r) for r in item.source_document_references} != {reference_key(r) for r in expected.source_document_references}:
+                    raise ValueError(f"Provenance PDF incohérente : {collection}")
+    notes_by_reference = {note.note_id: note for note in notebook.notes}
+    for reading in notebook.cross_readings:
+        expected = {reference_key(r) for nid in reading.note_ids if nid in notes_by_reference
+                    for r in notes_by_reference[nid].source_document_references}
+        if {reference_key(r) for r in reading.source_document_references} != expected:
+            raise ValueError("Provenance PDF incohérente : cross reading")
+    for collection in (notebook.events, notebook.timeline, notebook.contradictions, notebook.cross_readings):
+        for item in collection:
+            if {reference_key(r) for r in item.source_document_references} - document_keys:
+                raise ValueError("Référence PDF extérieure au snapshot.")
 
     for note in notebook.notes:
 
