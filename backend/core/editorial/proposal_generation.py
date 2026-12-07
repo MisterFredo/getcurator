@@ -26,9 +26,21 @@ def generate(job,history):
     result=call(FINAL,data)['proposals']; out=[]; seen={(p['format'],p['title'].strip().casefold()) for p in history}
     if not isinstance(result,list): raise ValueError('Propositions invalides.')
     for p in result:
+        analysis=p.get('knowledge_analysis',{})
         p={k:p[k] for k in ('format','title','angle','rationale','arguments','missing_elements','content_ids')}
+        p['knowledge_analysis']=analysis
         p.update(language=job['language'],instructions=job['instructions'],status='PENDING')
-        validate(p,job['ids'])
+        refs=job.get('documents',{})
+        # Validate opaque source identifiers before separating news and PDF.
+        allowed=set(job['ids'])|set(refs)
+        if not p['content_ids'] or not set(p['content_ids'])<=allowed: raise ValueError('Références inconnues.')
+        for a in p['arguments']:
+            if not a['content_ids'] or not set(a['content_ids'])<=set(p['content_ids']): raise ValueError('Argument hors corpus.')
+            a['document_references']=[refs[k]['reference'] for k in a['content_ids'] if k in refs]
+            a['content_ids']=[k for k in a['content_ids'] if k not in refs]
+        p['document_references']=[refs[k]['reference'] for k in p['content_ids'] if k in refs]
+        p['content_ids']=[k for k in p['content_ids'] if k not in refs]
+        validate(p,job['ids'],[v['reference'] for v in refs.values()])
         if p['format'] not in job['formats'] or not p['arguments']: raise ValueError('Format ou arguments invalides.')
         key=(p['format'],p['title'].strip().casefold())
         if key not in seen: out.append(p); seen.add(key)
