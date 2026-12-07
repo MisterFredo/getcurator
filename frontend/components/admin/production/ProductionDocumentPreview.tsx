@@ -104,7 +104,7 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
   const used = new Set(document.pages.flatMap(page => page.source_ids));
   const groups = new Map<string, { ids: string[]; label: string; version: number | undefined; contentId: string | null }>();
   for (const source of document.sources.filter(item => used.has(item.id))) {
-    const key = source.content_id || `${source.report_id}:${source.report_version}:report`;
+    const key = source.content_id || (touchPresentation ? `touch-evidence:${source.id}` : `${source.report_id}:${source.report_version}:report`);
     const existing = groups.get(key);
     if (existing) existing.ids.push(source.id);
     else groups.set(key, { ids: [source.id], label: source.label, version: source.report_version, contentId: source.content_id });
