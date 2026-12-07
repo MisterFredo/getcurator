@@ -367,3 +367,12 @@ def prepare_proposal_study(dossier_id: UUID, proposal_id: UUID):
 @router.get('/dossiers/{dossier_id}/proposals/{proposal_id}/study')
 def read_proposal_study(dossier_id: UUID, proposal_id: UUID):
     return {'study': dossier_action(study_service.read, str(dossier_id), str(proposal_id))}
+
+
+@router.get('/dossiers/{dossier_id}/proposals/{proposal_id}/study/context')
+def proposal_study_context(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(study_service.context, str(dossier_id), str(proposal_id))
+
+@router.post('/dossiers/{dossier_id}/proposals/{proposal_id}/study/contributions')
+def proposal_study_contributions(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(study_service.extract_next, str(dossier_id), str(proposal_id))
