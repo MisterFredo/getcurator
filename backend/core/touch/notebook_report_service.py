@@ -67,32 +67,6 @@ def _normalize_report_id(
     report_id: str | None,
 ) -> str | None:
 
-    # The generation path carries a server-loaded snapshot. A separate save
-    # request must verify its supplied evidence against the current Library.
-    expected = {reference_key(r) for r in request.document_references}
-    evidence = notebook.document_evidence
-    actual = {reference_key(e.reference) for e in evidence}
-    if expected != actual or len(actual) != len(evidence):
-        raise ValueError("Snapshot documentaire incomplet ou ambigu.")
-    if expected:
-        trusted = request._document_evidence or load_document_evidence(request.document_references)
-        if {reference_key(e.reference): e for e in trusted} != {reference_key(e.reference): e for e in evidence}:
-            raise ValueError("Snapshot documentaire différent des preuves vérifiées.")
-    if not sources and not evidence:
-        raise ValueError("Impossible d'enregistrer un corpus vide")
-    # One bibliographic entry per physical document; individual units remain
-    # in the notebook, with their original page and exact quote.
-    documents = {}
-    for e in evidence:
-        entry = documents.setdefault(e.reference.document_id, {
-            "content_id": None, "source_type": "PDF",
-            "document_id": e.reference.document_id, "title": e.document_title,
-            "pages": [],
-        })
-        if e.page not in entry["pages"]:
-            entry["pages"].append(e.page)
-    sources.extend(documents.values())
-
     normalized_report_id = (
         report_id
         or ""
@@ -289,6 +263,32 @@ def save_touch_report(
             request
         )
     )
+
+    # The generation path carries a server-loaded snapshot. A separate save
+    # request must verify its supplied evidence against the current Library.
+    expected = {reference_key(r) for r in request.document_references}
+    evidence = notebook.document_evidence
+    actual = {reference_key(e.reference) for e in evidence}
+    if expected != actual or len(actual) != len(evidence):
+        raise ValueError("Snapshot documentaire incomplet ou ambigu.")
+    if expected:
+        trusted = request._document_evidence or load_document_evidence(request.document_references)
+        if {reference_key(e.reference): e for e in trusted} != {reference_key(e.reference): e for e in evidence}:
+            raise ValueError("Snapshot documentaire différent des preuves vérifiées.")
+    if not sources and not evidence:
+        raise ValueError("Impossible d'enregistrer un corpus vide")
+    # One bibliographic entry per physical document; individual units remain
+    # in the notebook, with their original page and exact quote.
+    documents = {}
+    for e in evidence:
+        entry = documents.setdefault(e.reference.document_id, {
+            "content_id": None, "source_type": "PDF",
+            "document_id": e.reference.document_id, "title": e.document_title,
+            "pages": [],
+        })
+        if e.page not in entry["pages"]:
+            entry["pages"].append(e.page)
+    sources.extend(documents.values())
 
     normalized_report_id = (
         _normalize_report_id(
