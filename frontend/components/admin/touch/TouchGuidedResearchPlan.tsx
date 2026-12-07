@@ -11,6 +11,7 @@ import type {
 ========================================================= */
 
 type Props = {
+  dossierMode?: boolean;
   plan:
     TouchGuidedResearchPlan;
 
@@ -188,6 +189,7 @@ function ListBlock({
 
 export default function TouchGuidedResearchPlan({
   plan,
+  dossierMode = false,
   unresolvedEntityMentions,
   onValidate,
   validating = false,
@@ -892,10 +894,7 @@ export default function TouchGuidedResearchPlan({
               text-gray-500
             "
           >
-            Validation will use this plan to build one
-            documentary corpus. You will still review and
-            edit the proposed contents before generating
-            the report.
+            {dossierMode ? "Save this framing and search for contents to review before adding them to the dossier." : "Validation will use this plan to build one documentary corpus. You will still review and edit the proposed contents before generating the report."}
           </p>
 
           <button
