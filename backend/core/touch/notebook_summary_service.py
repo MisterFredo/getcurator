@@ -1,3 +1,4 @@
+from core.touch.notebook_sources import merge_document_references, reference_key
 from core.touch.notebook_recipient_context import with_notebook_recipient_context
 
 import re
@@ -458,6 +459,11 @@ def _build_summary_items(
                 source_content_ids=(
                     source_content_ids
                 ),
+
+                source_document_references=merge_document_references([
+                    ref for note_id in item.note_ids
+                    for ref in notes_by_id[note_id].source_document_references
+                ]),
 
             )
 
