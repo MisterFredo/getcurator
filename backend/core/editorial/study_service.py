@@ -47,3 +47,50 @@ def prepare(dossier, proposal_id):
               AND STATUS='RETAINED' AND ID_PRODUCTION IS NULL''',
               {'d':dossier,'id':proposal_id,'production':production_id})
         return read(dossier, proposal_id)
+
+
+import json
+from core.touch.candidate_service import load_touch_candidates_by_ids
+from core.touch.evaluation_engine import evaluate_touch_candidates, DEFAULT_TOUCH_EVALUATION_BATCH_SIZE
+from core.touch.search_models import TouchResearchBrief, TouchResearchInterpretation, TouchResearchAxis
+
+
+def _state(dossier, proposal_id):
+    rows = _rows(f"SELECT TO_JSON_STRING(STUDY_STATE) AS state FROM `{proposals.TABLE}` WHERE ID_DOSSIER=@d AND ID_PROPOSAL=@id", {'d':dossier,'id':proposal_id})
+    return json.loads(rows[0]['state'] or '{}') or {} if rows else {}
+
+
+def context(dossier, proposal_id):
+    p = read(dossier, proposal_id)
+    ids = list(dict.fromkeys(p['content_ids'] or []))
+    state = _state(dossier, proposal_id)
+    decisions = state.get('decisions', [])
+    ready = {d['content_id'] for d in decisions if d.get('key_contributions')} == set(ids)
+    return {'study':p, 'decisions':decisions, 'ready':ready, 'error':state.get('error'), 'total':len(ids), 'completed':len(decisions)}
+
+
+def extract_next(dossier, proposal_id):
+    # One explicit request processes one batch; committed batches survive restarts.
+    with Lease('editorial-proposals/'+dossier):
+        p = read(dossier, proposal_id)
+        if p['status'] != 'IN_PRODUCTION':
+            raise ValueError('Étude déjà produite.')
+        ctx = context(dossier, proposal_id)
+        if ctx['ready']:
+            return ctx
+        ids = list(dict.fromkeys(p['content_ids'] or []))
+        decisions = {d['content_id']:d for d in ctx['decisions'] if d.get('key_contributions')}
+        pending = [i for i in ids if i not in decisions][:DEFAULT_TOUCH_EVALUATION_BATCH_SIZE]
+        candidates = load_touch_candidates_by_ids(pending, p['language'])
+        objective = '\n'.join(filter(None,[p.get('angle'),p.get('instructions')])) or p['title']
+        brief = TouchResearchBrief(query=p['title']+'\n'+objective, output_language=p['language'].lower())
+        interpretation = TouchResearchInterpretation(subject=p['title'], objective=objective, research_type='TOPIC', axes=[TouchResearchAxis(axis_id=str(i+1),axis_type='OTHER',label=a['statement'],objective='Investigate this proposed angle using source evidence only.') for i,a in enumerate(p['arguments'])], missing_information=p['missing_elements'])
+        evaluation, errors = evaluate_touch_candidates(brief, interpretation, candidates, editorial_study=True)
+        for d in evaluation.decisions:
+            if d.key_contributions:
+                decisions[d.content_id] = d.model_dump(mode='json')
+        missing = [i for i in pending if i not in decisions]
+        error = '; '.join(errors + (['Contributions manquantes : '+', '.join(missing)] if missing else [])) or None
+        state = {'decisions':[decisions[i] for i in ids if i in decisions], 'error':error}
+        _rows(f"UPDATE `{proposals.TABLE}` SET STUDY_STATE=PARSE_JSON(@state), UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@d AND ID_PROPOSAL=@id AND STATUS='IN_PRODUCTION'", {'d':dossier,'id':proposal_id,'state':json.dumps(state,ensure_ascii=False)})
+        return context(dossier, proposal_id)
