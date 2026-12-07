@@ -44,7 +44,7 @@ export default function DossierResearch({path,title,description,active,onIntegra
  const decisions=useMemo(()=>new Map((job?.result?.evaluation.decisions??[]).map(d=>[d.content_id,d])),[job?.result]);
  const candidates=job?.result?.candidates??[];
  function toggle(id:string){if(editable)setSelected(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);}
- function dismiss(id:string){if(editable){setSelected(s=>s.filter(x=>x!==id));setDismissed(s=>[...new Set([...s,id])]);}}
+ function dismiss(id:string){if(editable){setSelected(s=>s.filter(x=>x!==id));setDismissed(s=>Array.from(new Set([...s,id])));}}
  function restore(id:string){if(editable)setDismissed(s=>s.filter(x=>x!==id));}
  const open=(id:string)=>window.open(`/admin/content/edit/${encodeURIComponent(id)}`,'_blank','noopener,noreferrer');
  const shared={companyOptions:co,solutionOptions:so,topicOptions:toOpts,selectedCompanies:companies,selectedSolutions:solutions,selectedTopics:topics,onCompaniesChange:setCompanies,onSolutionsChange:setSolutions,onTopicsChange:setTopics,periodStart:from,periodEnd:to,onPeriodStartChange:setFrom,onPeriodEndChange:setTo};
