@@ -9,7 +9,14 @@ import TouchCandidateList from "@/components/admin/touch/TouchCandidateList";
 import TouchCandidateCard from "@/components/admin/touch/TouchCandidateCard";
 import TouchResearchCoverage from "@/components/admin/touch/TouchResearchCoverage";
 import type {SelectOption} from "@/components/ui/SearchableMultiSelect";
-import type {TouchResearchBrief,TouchResearchResult,TouchGuidedResearchPlan,TouchConversationMessage,TouchResearchMode,TouchEntityType} from "@/types/touch";
+import type {
+  TouchResearchBrief,
+  TouchSearchResult,
+  TouchGuidedResearchPlan,
+  TouchConversationMessage,
+  TouchResearchMode,
+  TouchEntityType,
+} from "@/types/touch";
 type Job={id:string;status:string;brief:TouchResearchBrief;result?:TouchSearchResult;selected:string[];dismissed:string[];error?:string;integrated_count?:number};
 type Summary={id:string;status:string;query:string;created_at:string;integrated_count?:string};
 type PlanState={plan:TouchGuidedResearchPlan;history:TouchConversationMessage[]};
