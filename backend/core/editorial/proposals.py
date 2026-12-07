@@ -7,7 +7,7 @@ TABLE=f'{PREFIX}_PROPOSAL'
 FORMATS={'STUDY','ARTICLE','POST'}
 
 def list_proposals(dossier):
-    rows=_rows(f'''SELECT ID_PROPOSAL AS id, FORMAT AS format, LANGUAGE AS language, ORIGIN AS origin, TITLE AS title, ANGLE AS angle, RATIONALE AS rationale, TO_JSON_STRING(ARGUMENTS) AS arguments, TO_JSON_STRING(MISSING_ELEMENTS) AS missing_elements, INSTRUCTIONS AS instructions, CONTENT_IDS AS content_ids, STATUS AS status, TO_JSON_STRING(DOCUMENT_REFERENCES) AS document_references, COALESCE(CORPUS_TYPE,'NEWS') AS corpus_type, TO_JSON_STRING(KNOWLEDGE_ANALYSIS) AS knowledge_analysis FROM `{TABLE}` WHERE ID_DOSSIER=@d ORDER BY CREATED_AT DESC, ID_PROPOSAL''',{'d':dossier})
+    rows=_rows(f'''SELECT ID_PROPOSAL AS id, FORMAT AS format, LANGUAGE AS language, ORIGIN AS origin, TITLE AS title, ANGLE AS angle, RATIONALE AS rationale, TO_JSON_STRING(ARGUMENTS) AS arguments, TO_JSON_STRING(MISSING_ELEMENTS) AS missing_elements, INSTRUCTIONS AS instructions, CONTENT_IDS AS content_ids, STATUS AS status, ID_PRODUCTION AS production_id, PRODUCTION_TYPE AS production_type, TO_JSON_STRING(DOCUMENT_REFERENCES) AS document_references, COALESCE(CORPUS_TYPE,'NEWS') AS corpus_type, TO_JSON_STRING(KNOWLEDGE_ANALYSIS) AS knowledge_analysis FROM `{TABLE}` WHERE ID_DOSSIER=@d ORDER BY CREATED_AT DESC, ID_PROPOSAL''',{'d':dossier})
     for r in rows:
         for k in ('arguments','missing_elements','document_references'): r[k]=json.loads(r[k] or '[]')
         r['knowledge_analysis']=json.loads(r['knowledge_analysis'] or '{}')
