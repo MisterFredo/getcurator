@@ -963,3 +963,10 @@ def build_touch_evaluation_prompt(
         "INPUT:\n"
         f"{serialized_payload}"
     )
+
+EDITORIAL_STUDY_INSTRUCTIONS = """
+The administrator has already selected this fixed corpus. Scores are descriptive only.
+Extract supported documentary contributions for every article, even if its relevance is low.
+Research axes and editorial instructions are hypotheses or directions, never evidence.
+Do not invent facts to satisfy an axis. Return an empty list if no reliable contribution exists.
+"""
