@@ -22,6 +22,8 @@ from core.touch.notebook_models import (
     TouchNotebookRequest,
 )
 
+from core.touch.notebook_sources import reference_key, load_document_evidence
+
 from core.user.user_service import (
     get_user_by_id,
 )
@@ -65,6 +67,32 @@ def _normalize_report_id(
     report_id: str | None,
 ) -> str | None:
 
+    # The generation path carries a server-loaded snapshot. A separate save
+    # request must verify its supplied evidence against the current Library.
+    expected = {reference_key(r) for r in request.document_references}
+    evidence = notebook.document_evidence
+    actual = {reference_key(e.reference) for e in evidence}
+    if expected != actual or len(actual) != len(evidence):
+        raise ValueError("Snapshot documentaire incomplet ou ambigu.")
+    if expected:
+        trusted = request._document_evidence or load_document_evidence(request.document_references)
+        if {reference_key(e.reference): e for e in trusted} != {reference_key(e.reference): e for e in evidence}:
+            raise ValueError("Snapshot documentaire différent des preuves vérifiées.")
+    if not sources and not evidence:
+        raise ValueError("Impossible d'enregistrer un corpus vide")
+    # One bibliographic entry per physical document; individual units remain
+    # in the notebook, with their original page and exact quote.
+    documents = {}
+    for e in evidence:
+        entry = documents.setdefault(e.reference.document_id, {
+            "content_id": None, "source_type": "PDF",
+            "document_id": e.reference.document_id, "title": e.document_title,
+            "pages": [],
+        })
+        if e.page not in entry["pages"]:
+            entry["pages"].append(e.page)
+    sources.extend(documents.values())
+
     normalized_report_id = (
         report_id
         or ""
@@ -85,11 +113,7 @@ def _build_sources_snapshot(
 ) -> list[dict]:
 
     if not request.content_ids:
-
-        raise ValueError(
-            "Impossible d'enregistrer "
-            "un corpus vide"
-        )
+        return []
 
     contents = load_contents_by_ids(
 
@@ -327,6 +351,8 @@ def save_touch_report(
                 ensure_ascii=False,
             ),
 
+        "document_references_json": json.dumps([r.model_dump(mode="json") for r in request.document_references], ensure_ascii=False),
+
         "contributions_json":
             json.dumps(
                 [
@@ -387,6 +413,8 @@ def save_touch_report(
               @contributions_json
             ) AS CONTRIBUTIONS_JSON,
 
+            PARSE_JSON(@document_references_json) AS DOCUMENT_REFERENCES_JSON,
+
             PARSE_JSON(
               @sources_json
             ) AS SOURCES_JSON,
@@ -443,6 +471,8 @@ def save_touch_report(
             target.CONTRIBUTIONS_JSON =
               source.CONTRIBUTIONS_JSON,
 
+            target.DOCUMENT_REFERENCES_JSON = source.DOCUMENT_REFERENCES_JSON,
+
             target.SOURCES_JSON =
               source.SOURCES_JSON,
 
@@ -470,6 +500,7 @@ def save_touch_report(
             OUTPUT_LANGUAGE,
             CONTENT_IDS,
             CONTRIBUTIONS_JSON,
+            DOCUMENT_REFERENCES_JSON,
             SOURCES_JSON,
             NOTEBOOK_JSON
           )
@@ -487,6 +518,7 @@ def save_touch_report(
             source.OUTPUT_LANGUAGE,
             source.CONTENT_IDS,
             source.CONTRIBUTIONS_JSON,
+            source.DOCUMENT_REFERENCES_JSON,
             source.SOURCES_JSON,
             source.NOTEBOOK_JSON
           )
@@ -548,9 +580,9 @@ def list_touch_reports(
 
           OUTPUT_LANGUAGE,
 
-          ARRAY_LENGTH(
-            CONTENT_IDS
-          ) AS SOURCE_COUNT
+          COALESCE(ARRAY_LENGTH(CONTENT_IDS), 0) +
+          (SELECT COUNT(DISTINCT JSON_VALUE(ref, '$.document_id'))
+           FROM UNNEST(JSON_QUERY_ARRAY(DOCUMENT_REFERENCES_JSON)) ref) AS SOURCE_COUNT
 
         FROM `{TABLE_TOUCH_REPORT}` AS report
 
@@ -687,6 +719,8 @@ def get_touch_report(
 
           CONTRIBUTIONS_JSON,
 
+          DOCUMENT_REFERENCES_JSON,
+
           SOURCES_JSON,
 
           NOTEBOOK_JSON
@@ -789,6 +823,8 @@ def get_touch_report(
                 ]
             )
             or [],
+
+        "document_references": _read_json(row["DOCUMENT_REFERENCES_JSON"]) or [],
 
         "sources":
             _read_json(
