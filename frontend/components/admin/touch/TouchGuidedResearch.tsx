@@ -46,6 +46,8 @@ export type TouchGuidedResolvedEntityGroups = {
 
 type Props = {
   expertId?: string | null;
+  dossierMode?: boolean;
+  initialMessage?: string;
 
   outputLanguage:
     string;
@@ -351,6 +353,8 @@ function findExactOption(
 
 export default function TouchGuidedResearch({
   expertId = null,
+  dossierMode = false,
+  initialMessage = "",
   outputLanguage,
 
   periodStart,
@@ -383,7 +387,7 @@ export default function TouchGuidedResearch({
   const [
     message,
     setMessage,
-  ] = useState("");
+  ] = useState(initialMessage);
 
   const [
     manualEntitySelections,
@@ -493,14 +497,14 @@ export default function TouchGuidedResearch({
           .unresolved
           .filter(
             mention =>
-              !expertId && (
+              !expertId && !dossierMode && (
                 mention.research_role === "PRIMARY"
                 || mention.research_role === "COMPARISON"
               ),
           ),
       [
         mentionResolution.unresolved,
-        expertId,
+        expertId, dossierMode,
       ],
     );
 
@@ -837,7 +841,7 @@ export default function TouchGuidedResearch({
     ]);
 
     // Unknown catalog actors remain executable as literal searches.
-    const unresolvedTerms = expertId
+    const unresolvedTerms = (expertId || dossierMode)
       ? mentionResolution.unresolved
           .filter(mention =>
             mention.research_role === "PRIMARY"
@@ -1637,6 +1641,7 @@ export default function TouchGuidedResearch({
       {displayPlan && (
 
         <TouchGuidedResearchPlanView
+          dossierMode={dossierMode}
           plan={displayPlan}
           unresolvedEntityMentions={
             blockingUnresolvedMentions
