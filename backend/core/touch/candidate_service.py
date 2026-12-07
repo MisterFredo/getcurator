@@ -1237,3 +1237,12 @@ def build_touch_candidates(
         candidates,
         errors,
     )
+
+def load_touch_candidates_by_ids(content_ids: list[str], language: str = "fr") -> list[TouchContentCandidate]:
+    from core.expertise.content_service import load_contents_by_ids
+    ids = list(dict.fromkeys(content_ids))
+    rows = load_contents_by_ids(ids, _normalize_language(language))
+    if len(rows) != len(ids) or {c.id for c in rows} != set(ids):
+        raise ValueError("Corpus Editorial incomplet ou dupliqué.")
+    by_id = {c.id: c for c in rows}
+    return [_build_touch_candidate(by_id[i], TouchCandidateMatch()) for i in ids]
