@@ -46,6 +46,8 @@ import type {
 
 import type {
   TouchBriefStructure,
+  TouchContentCandidate,
+  TouchSavedReport,
   TouchCorpusNotebook,
   TouchEntityReference,
   TouchEntityType,
@@ -502,6 +504,10 @@ export default function TouchPage() {
      WORKFLOW
   ======================================================= */
 
+  const [savedReport, setSavedReport] = useState<TouchSavedReport | null>(null);
+  const [savedReportLoading, setSavedReportLoading] = useState(false);
+  const [savedReportError, setSavedReportError] = useState<string | null>(null);
+
   const [
     currentStep,
     setCurrentStep,
@@ -755,6 +761,24 @@ export default function TouchPage() {
     void loadEdition();
     return () => { active = false; };
   }, [restoreResearch]);
+
+  // Reopen the frozen report without reconstructing a search or running a LLM.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("report_id");
+    if (!id || params.has("edition_id")) return;
+    let active = true;
+    setSavedReportLoading(true);
+    api.get(`/touch/reports/${encodeURIComponent(id)}`).then(response => {
+      if (!active) return;
+      const report = response.report as TouchSavedReport;
+      if (!report?.notebook || report.report_id !== id) throw new Error("Invalid saved report.");
+      setSavedReport(report);
+    }).catch(error => {
+      if (active) setSavedReportError(error instanceof Error ? error.message : "Unable to open report.");
+    }).finally(() => { if (active) setSavedReportLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   async function saveEditionCorpus() {
     if (!editionId || corpusSaving) return;
@@ -1432,6 +1456,36 @@ export default function TouchPage() {
   /* =======================================================
      RENDER
   ======================================================= */
+
+  if (savedReportLoading || savedReportError) return (
+    <div className="space-y-3">
+      <Link href="/admin/touch/reports">Back to saved reports</Link>
+      <p role={savedReportError ? "alert" : "status"}>{savedReportError || "Opening saved report…"}</p>
+    </div>
+  );
+  if (savedReport) {
+    const sources: TouchContentCandidate[] = savedReport.sources.flatMap(source => {
+      if (!source.content_id) return [];
+      return [{ content_id: source.content_id, title: source.title || source.original_title || source.content_id,
+        excerpt: "", source_title: source.source_name || "", source_url: source.url || "",
+        published_at: source.published_at, companies: [], solutions: [], topics: [], universes: [], concepts: [],
+        selection_sources: [], matched_entities: [], matched_terms: [], matched_angles: [] }];
+    });
+    const evidence = savedReport.notebook.document_evidence || [];
+    const documentCount = new Set(evidence.map(item => item.reference.document_id)).size;
+    return <div className="space-y-6">
+      <Link href="/admin/touch/reports">Back to saved reports</Link>
+      <h1 className="text-xl font-semibold">{savedReport.subject}</h1>
+      <p className="text-sm text-gray-600">V{savedReport.version_number} · {sources.length} articles · {documentCount} PDF · {evidence.length} documentary references</p>
+      <p className="text-sm text-gray-600">Saved snapshot — no research or notebook regeneration.</p>
+      <TouchOutputChoice reportId={savedReport.report_id} notebook={savedReport.notebook}
+        sources={sources} outputLanguage={savedReport.output_language}
+        periodStart={savedReport.period_start} periodEnd={savedReport.period_end}
+        reportType={savedReport.report_type || "RESEARCH"}
+        expertName={expertOptions.find(expert => expert.id === savedReport.expert_id)?.label}
+        brief={brief} onBriefChange={setBrief} />
+    </div>;
+  }
 
   return (
 
