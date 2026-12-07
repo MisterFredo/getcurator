@@ -311,3 +311,16 @@ def select_dossier_search(dossier_id: UUID,search_id: UUID,payload: DossierSelec
 @router.post('/dossiers/{dossier_id}/searches/{search_id}/validate')
 def validate_dossier_search(dossier_id: UUID,search_id: UUID):
     return dossier_action(dossier_search.validate,str(dossier_id),str(search_id))
+
+from core.editorial import dossier_enrichment
+
+@router.get('/weekly-reviews/{review_id}/enrichment')
+def read_enrichment(review_id: UUID):
+    _read_weekly_review(review_id)
+    return dossier_action(dossier_enrichment.public,str(review_id))
+
+@router.post('/weekly-reviews/{review_id}/enrichment',status_code=202)
+def start_enrichment(review_id: UUID,background_tasks: BackgroundTasks):
+    _read_weekly_review(review_id)
+    background_tasks.add_task(dossier_enrichment.run,str(review_id))
+    return {'status':'REQUESTED'}
