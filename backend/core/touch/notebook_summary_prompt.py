@@ -417,7 +417,8 @@ Return only statement and note_ids.
 
 Do not return summary_id.
 
-Do not return source_content_ids.
+Do not return source_content_ids or source_document_references.
+PDF evidence is attributed to its original study; do not treat repeated topic links as independent confirmation.
 
 Do not return section_ids.
 
@@ -458,6 +459,9 @@ def _serialize_note(
 
         "source_content_ids":
             note.source_content_ids,
+        "source_document_references": [
+            ref.model_dump(mode="json") for ref in note.source_document_references
+        ],
 
     }
 
