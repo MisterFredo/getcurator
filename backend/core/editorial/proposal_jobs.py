@@ -12,13 +12,14 @@ def latest(d):
 def save(j):
     _rows(f'UPDATE `{TABLE}` SET STATE=PARSE_JSON(@s),UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_JOB=@id',{'id':j['id'],'s':json.dumps(j,ensure_ascii=False,default=str)})
 
-def start(d,language,formats,instructions):
+def start(d,language,formats,instructions,corpus_type="NEWS"):
     with Lease('editorial-proposal-start/'+d):
         j=latest(d)
         if j and j['status']!='COMPLETE': return j
-        dossiers.read_dossier(d); ids=proposals.selected(d)
-        if not ids: raise ValueError('Corpus vide.')
-        j=dict(id=str(uuid4()),dossier=d,language=language,formats=formats,instructions=instructions,ids=ids,status='QUEUED',cursor=0,notes=[],error=None)
+        dossiers.read_dossier(d); ids=proposals.selected(d) if corpus_type!='DOCUMENTS' else []
+        documents=proposal_corpus.document_sources(d) if corpus_type!='NEWS' else {}
+        if not ids and not documents: raise ValueError('Corpus vide.')
+        j=dict(id=str(uuid4()),dossier=d,language=language,formats=formats,instructions=instructions,ids=ids,documents=documents,corpus_type=corpus_type,status='QUEUED',cursor=0,notes=[],error=None)
         _rows(f'INSERT INTO `{TABLE}` (ID_JOB,ID_DOSSIER,STATE,CREATED_AT,UPDATED_AT) VALUES (@id,@d,PARSE_JSON(@s),CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())',{'id':j['id'],'d':d,'s':json.dumps(j)})
         return j
 
@@ -30,7 +31,7 @@ def run(d,id):
             try:
                 j.update(status='RUNNING',error=None); save(j)
                 if 'batches' not in j:
-                    j['batches']=list(proposal_corpus.batches(j['ids'],j['language'])); j['total']=len(j['batches']); save(j)
+                    j['batches']=list(proposal_corpus.mixed_batches(j)); j['total']=len(j['batches']); save(j)
                 while j['cursor']<j['total']:
                     notes=proposal_generation.analyze(j['batches'][j['cursor']]); lease.check(); j['notes'].extend(notes); j['cursor']+=1; save(j)
                 with Lease('editorial-proposals/'+d):
@@ -44,4 +45,4 @@ def run(d,id):
     except Busy: return
 
 def public(j):
-    return {k:v for k,v in j.items() if k not in {'batches','notes','result','ids'}} if j else None
+    return {k:v for k,v in j.items() if k not in {'batches','notes','result','ids','documents'}} if j else None
