@@ -119,7 +119,9 @@ def _summary(row: dict) -> dict:
         "period_start": _date_string(row.get("PERIOD_START")),
         "period_end": _date_string(row.get("PERIOD_END")),
         "created_at": _date_string(row["CREATED_AT"]), "published_at": _date_string(row["PUBLISHED_AT"]),
-        "source_count": len(row.get("CONTENT_IDS") or []),
+        "source_count": len(row.get("CONTENT_IDS") or []) + len({
+            ref["document_id"] for ref in (_json(row.get("DOCUMENT_REFERENCES_JSON")) or [])
+        }),
         "candidate_count": row.get("CANDIDATE_COUNT"),
         "note_count": len(notebook.get("notes") or []),
         "summary": notebook.get("corpus_summary") or "",
