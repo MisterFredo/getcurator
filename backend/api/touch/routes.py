@@ -438,6 +438,12 @@ def delete_saved_touch_report(
     report_id: str,
 ):
 
+    from core.editorial.proposals import TABLE
+    from core.editorial.repository import _rows
+    linked = _rows(f"SELECT ID_PROPOSAL FROM `{TABLE}` WHERE ID_PRODUCTION=@id AND PRODUCTION_TYPE='TOUCH' LIMIT 1", {'id': report_id.strip()})
+    if linked:
+        raise HTTPException(status_code=409, detail="Rapport rattaché à une étude Editorial : suppression bloquée.")
+
     deleted = delete_touch_report(
         report_id=report_id,
     )
