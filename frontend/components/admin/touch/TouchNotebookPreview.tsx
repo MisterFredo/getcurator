@@ -5,6 +5,7 @@ import {
   useState,
 } from "react";
 
+import { DocumentEvidenceProvider, DocumentEvidenceReferences } from "@/components/admin/touch/TouchDocumentEvidence";
 import type {
   TouchCorpusNotebook,
   TouchCrossReadingType,
@@ -560,6 +561,7 @@ function CrossReadingCard({
           sourceNumberById
         }
       />
+<DocumentEvidenceReferences references={reading.source_document_references} />
 
     </article>
 
@@ -792,6 +794,7 @@ function NoteCard({
           sourceNumberById
         }
       />
+<DocumentEvidenceReferences references={note.source_document_references} />
 
     </article>
 
@@ -984,7 +987,7 @@ function EventCard({
    COMPONENT
 ========================================================= */
 
-export default function TouchNotebookPreview({
+function TouchNotebookPreviewBody({
   notebook,
   sourceContentIds,
 }: Props) {
@@ -1310,6 +1313,7 @@ return (
                         sourceNumberById
                       }
                     />
+<DocumentEvidenceReferences references={item.source_document_references} />
       
                   </div>
       
@@ -1607,6 +1611,7 @@ return (
                         sourceNumberById
                       }
                     />
+<DocumentEvidenceReferences references={item.source_document_references} />
 
                   </div>
 
@@ -1696,6 +1701,7 @@ return (
                       sourceNumberById
                     }
                   />
+<DocumentEvidenceReferences references={contradiction.source_document_references} />
 
                 </article>
 
@@ -1872,4 +1878,7 @@ return (
 
   );
 
+}
+export default function TouchNotebookPreview(props: Props) {
+  return <DocumentEvidenceProvider evidence={props.notebook.document_evidence || []}><TouchNotebookPreviewBody {...props} /></DocumentEvidenceProvider>;
 }
