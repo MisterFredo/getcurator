@@ -1250,6 +1250,8 @@ def _build_notebook(
 
         notes=notes,
 
+        document_evidence=request._document_evidence,
+
         events=(
             organization.events
         ),
