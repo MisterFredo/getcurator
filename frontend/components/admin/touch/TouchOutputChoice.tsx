@@ -67,6 +67,7 @@ export default function TouchOutputChoice({
   reportType = "RESEARCH",
 }: Props) {
 
+  const hasDocuments = (notebook.document_evidence || []).length > 0;
   const [presentationMode, setPresentationMode] = useState<"DIRECT" | "LLM">("LLM");
   const [format, setFormat] = useState<"REPORT" | "PRESENTATION">("REPORT");
 
@@ -100,6 +101,7 @@ export default function TouchOutputChoice({
 
   useEffect(() => {
 
+    if (hasDocuments) setMode("DOCUMENTARY");
     onBriefChange(
       null,
     );
@@ -110,6 +112,7 @@ export default function TouchOutputChoice({
 
   }, [
     notebook,
+    hasDocuments,
     onBriefChange,
   ]);
 
@@ -119,7 +122,7 @@ export default function TouchOutputChoice({
 
   async function handleGenerateInterpretation() {
 
-    if (loading) {
+    if (loading || hasDocuments) {
       return;
     }
 
@@ -423,6 +426,7 @@ export default function TouchOutputChoice({
 
         <button
           type="button"
+          disabled={hasDocuments}
           onClick={() =>
             setMode(
               "INTERPRETATION",
@@ -689,7 +693,8 @@ export default function TouchOutputChoice({
       {/* INTERPRETATION OUTPUT */}
       {/* ================================================= */}
 
-      {mode === "INTERPRETATION" && (
+      {hasDocuments && <p className="rounded border bg-amber-50 p-3 text-sm">{outputLanguage === "en" ? "Assisted interpretation is not yet validated for PDF evidence. Use the documentary report or presentation." : "L’interprétation assistée n’est pas encore validée pour les preuves PDF. Utilisez le rapport documentaire ou la présentation."}</p>}
+      {mode === "INTERPRETATION" && !hasDocuments && (
 
         <div className="space-y-4">
 
