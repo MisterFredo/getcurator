@@ -21,6 +21,8 @@ def save_plan(d, plan, history):
     if not plan.ready_for_search: raise ValueError('Plan non validable.')
     state = {'plan':plan.model_dump(mode='json'),'history':[x.model_dump(mode='json') for x in history]}
     with Lease('editorial-dossier/'+d):
+        if dossiers.resolve_dossier_id(d) != d:
+            raise ValueError('Ce dossier a été fusionné.')
         _rows(f'''MERGE `{PLAN}` T USING (SELECT @d id) S ON T.ID_DOSSIER=S.id
         WHEN MATCHED THEN UPDATE SET STATE=PARSE_JSON(@s),UPDATED_AT=CURRENT_TIMESTAMP()
         WHEN NOT MATCHED THEN INSERT(ID_DOSSIER,STATE,UPDATED_AT) VALUES(@d,PARSE_JSON(@s),CURRENT_TIMESTAMP())''', {'d':d,'s':encode(state)})
