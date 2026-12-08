@@ -6,7 +6,7 @@ from google.api_core.exceptions import BadRequest
 
 from core.automation.store import Lease
 from core.editorial import dossier_contents, dossier_documents, dossier_search
-from core.editorial import dossiers, proposals
+from core.editorial import dossiers, proposal_jobs, proposals
 from core.editorial.repository import _rows
 
 
@@ -15,7 +15,7 @@ _ERRORS = {
     "MERGE_DOSSIER_DUPLICATE": (ValueError, "Identifiant de dossier en doublon."),
     "MERGE_TARGET_UNAVAILABLE": (ValueError, "Le dossier principal doit être actif et non fusionné."),
     "MERGE_SOURCE_UNAVAILABLE": (ValueError, "Le dossier source a déjà été fusionné."),
-    "MERGE_SEARCH_BUSY": (ValueError, "Une recherche est en cours sur le dossier source."),
+    "MERGE_SEARCH_BUSY": (ValueError, "Une recherche ou une génération de propositions est en cours sur le dossier source."),
     "MERGE_CHILD_DUPLICATE": (ValueError, "Une recherche ou une proposition a un identifiant en doublon."),
     "MERGE_CORPUS_DUPLICATE": (ValueError, "Un corpus contient déjà des doublons internes."),
     "MERGE_PLAN_DUPLICATE": (ValueError, "Un dossier possède plusieurs plans de recherche."),
@@ -90,6 +90,8 @@ def _merge_sql():
           {_assert_unique(dossier_documents.JOB, "ID_JOB", "MERGE_CHILD_DUPLICATE", combined=True)}
           {_assert_unique(proposal, "ID_PROPOSAL", "MERGE_CHILD_DUPLICATE", combined=True)}
 
+          {_assert_unique(proposal_jobs.TABLE, "ID_JOB", "MERGE_CHILD_DUPLICATE", combined=True)}
+          {_move_searches(proposal_jobs.TABLE)}
           {_move_searches(dossier_search.TABLE)}
           {_move_searches(dossier_documents.JOB)}
 
@@ -173,6 +175,8 @@ def merge_dossiers(source_id: str, target_id: str) -> dict:
     dossier_ids = sorted((source_id, target_id))
     lock_keys = [
         *sorted(search_keys),
+        *("editorial-proposal-start/" + dossier_id for dossier_id in dossier_ids),
+        *("editorial-proposal-worker/" + dossier_id for dossier_id in dossier_ids),
         *("editorial-dossier/" + dossier_id for dossier_id in dossier_ids),
         *("editorial-proposals/" + dossier_id for dossier_id in dossier_ids),
     ]
