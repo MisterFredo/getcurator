@@ -2,6 +2,7 @@ import json
 from utils.llm import run_llm_json
 from core.editorial.proposal_prompt import SYSTEM,ANALYSIS,FINAL
 from core.editorial.proposals import validate
+from core.editorial.article_brief import validate_brief
 
 def call(instruction,data):
     prompt=instruction+'\n'+json.dumps(data,ensure_ascii=False,default=str)
@@ -28,6 +29,10 @@ def generate(job,history):
     for p in result:
         analysis=p.get('knowledge_analysis',{})
         p={k:p[k] for k in ('format','title','angle','rationale','arguments','missing_elements','content_ids')}
+        if p['format'] == 'ARTICLE':
+            if not isinstance(analysis, dict):
+                raise ValueError('Analyse de proposition Article invalide.')
+            analysis = {**analysis, 'article_brief': validate_brief(analysis.get('article_brief'))}
         p['knowledge_analysis']=analysis
         p.update(language=job['language'],instructions=job['instructions'],status='PENDING')
         refs=job.get('documents',{})
