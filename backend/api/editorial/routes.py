@@ -179,7 +179,7 @@ class DossierCreate(BaseModel):
     angle: str = Field(default="",max_length=20000)
 
 class DossierUpdate(DossierCreate):
-    status: Literal["ACTIVE","PAUSED","ARCHIVED"]
+    status: Literal["ACTIVE","PAUSED","ARCHIVED","DISMISSED"]
 
 class DossierContentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -380,3 +380,13 @@ def proposal_study_contributions(dossier_id: UUID, proposal_id: UUID):
 @router.post('/dossiers/{dossier_id}/proposals/{proposal_id}/study/generate')
 def generate_proposal_study(dossier_id: UUID, proposal_id: UUID):
     return dossier_action(study_service.generate, str(dossier_id), str(proposal_id))
+
+
+class DossierStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["ACTIVE", "DISMISSED"]
+
+
+@router.post('/dossiers/{dossier_id}/status')
+def change_dossier_status(dossier_id: UUID, payload: DossierStatusInput):
+    return dossier_action(dossiers.change_status, str(dossier_id), payload.status)
