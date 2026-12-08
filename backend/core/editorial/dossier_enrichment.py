@@ -20,7 +20,7 @@ def save(state):
     _rows(f'''MERGE `{TABLE}` T USING (SELECT @id id) S ON T.ID_REVIEW=S.id
     WHEN MATCHED THEN UPDATE SET STATE=PARSE_JSON(@state),UPDATED_AT=CURRENT_TIMESTAMP()
     WHEN NOT MATCHED THEN INSERT(ID_REVIEW,STATE,CREATED_AT,UPDATED_AT)
-    VALUES(@id,PARSE_JSON(@state),CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())''',
+    VALUES(@id,PARSE_JSON(@state),CURRENT_TIMESTAMP())''',
     {'id':state['review_id'],'state':json.dumps(state,ensure_ascii=False)})
 
 
@@ -68,13 +68,21 @@ def run(review_id):
                 lease.check()
                 if state['results'].get(d,{}).get('status') in ('COMPLETED','SKIPPED'): continue
                 try:
-                    rows=_rows(f'SELECT {dossiers.FIELDS} FROM `{dossiers.TABLE}` D WHERE D.ID_DOSSIER=@id',{'id':d})
+                    target = dossiers.resolve_dossier_id(d)
+                    if target and any(
+                        result.get('status') == 'COMPLETED'
+                        and result.get('dossier_id', key) == target
+                        for key, result in state['results'].items()
+                    ):
+                        state['results'][d] = {'status': 'SKIPPED', 'dossier_id': target}
+                        lease.check(); save(state); continue
+                    rows=_rows(f'SELECT {dossiers.FIELDS} FROM `{dossiers.TABLE}` D WHERE D.ID_DOSSIER=@id',{'id':target or ''})
                     if not rows or rows[0]['status']!='ACTIVE':
                         state['results'][d]={'status':'SKIPPED'}; save(state); continue
                     context={k:rows[0][k] for k in ('title','description','angle')}
-                    plan=dossier_search.read_plan(d)
+                    plan=dossier_search.read_plan(target)
                     if plan: context['plan']=plan['plan']
-                    existing={x['id'] for x in dossier_contents.contents(d)}
+                    existing={x['id'] for x in dossier_contents.contents(target)}
                     groups=[g for g in state['groups'] if any(c['id'] not in existing for c in g['contents'])]
                     shortlisted={}
                     for batch in batches(list(enumerate(groups,1)),40):
@@ -87,16 +95,18 @@ def run(review_id):
                         for decision in evaluate(context,[{'ref':i,**c} for i,c in batch],'article'):
                             if decision['score']>=80: accepted.append({'id':articles[decision['ref']-1]['id'],'score':decision['score'],'reason':decision['reason']})
                     lease.check()
-                    with Lease('editorial-dossier/'+d) as lock:
-                        current=_rows(f'SELECT STATUS AS status FROM `{dossiers.TABLE}` WHERE ID_DOSSIER=@id',{'id':d})
+                    with Lease('editorial-dossier/'+target) as lock:
+                        if dossiers.resolve_dossier_id(d) != target:
+                            raise ValueError('Le dossier a été fusionné pendant le calcul. Reprends cet enrichissement.')
+                        current=_rows(f'SELECT STATUS AS status FROM `{dossiers.TABLE}` WHERE ID_DOSSIER=@id',{'id':target})
                         if not current or current[0]['status']!='ACTIVE':
                             state['results'][d]={'status':'SKIPPED'}; save(state); continue
                         lock.check()
                         # No review_id: canonical metadata loader handles articles outside opportunities.
-                        dossier_contents.merge_contents(d,[x['id'] for x in accepted],origin='SEMANTIC:'+review_id)
-                        integrated={x['id'] for x in dossier_contents.contents(d) if x['origin']=='SEMANTIC:'+review_id}
-                        if integrated: _rows(f'UPDATE `{dossiers.TABLE}` SET LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id',{'id':d})
-                        state['results'][d]={'status':'COMPLETED','evaluated':len(articles),'accepted':accepted,'integrated':len(integrated)}
+                        dossier_contents.merge_contents(target,[x['id'] for x in accepted],origin='SEMANTIC:'+review_id)
+                        integrated={x['id'] for x in dossier_contents.contents(target) if x['origin']=='SEMANTIC:'+review_id}
+                        if integrated: _rows(f'UPDATE `{dossiers.TABLE}` SET LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id',{'id':target})
+                        state['results'][d]={'status':'COMPLETED','dossier_id':target,'evaluated':len(articles),'accepted':accepted,'integrated':len(integrated)}
                 except Exception as exc:
                     log.exception('Enrichment dossier %s',d)
                     state['results'][d]={'status':'FAILED','error':str(exc)[:1000]}
