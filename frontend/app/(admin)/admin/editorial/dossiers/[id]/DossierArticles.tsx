@@ -14,12 +14,14 @@ type Proposal = {
 };
 type Brief = {reader: string; thesis: string; implications: string};
 type Source = {ref: string; title: string; url?: string | null; page?: number | null};
+type PreviousVersion = {revision: number; title: string; body: string};
 type Article = {
   revision: number;
   status: "DRAFT" | "VALIDATED";
   title: string;
   body: string;
   sources: Source[];
+  previous_versions?: PreviousVersion[];
 };
 type Response = {proposal: Proposal; article: Article | null};
 
@@ -81,6 +83,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
+  const [regenerating, setRegenerating] = useState(false);
   const pending = useRef(false);
 
   function apply(response: Response) {
@@ -164,6 +167,17 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   );
 
   const validated = article.status === "VALIDATED";
+  async function regenerate(revision: number) {
+    if (pending.current || validated) return;
+    if ((title !== article?.title || body !== article?.body) &&
+      !window.confirm("Les modifications non enregistrées seront perdues. Générer une nouvelle version ?")) return;
+    setRegenerating(true);
+    try {
+      await submit(`${url}/regenerate`, {revision}, "Nouvelle version générée. Le brouillon précédent reste consultable.");
+    } finally {
+      setRegenerating(false);
+    }
+  }
   function save(validate: boolean) {
     if (busy || validated || !title.trim() || !body.trim()) return;
     if (validate && !window.confirm("Valider cette version de l’article ?")) return;
@@ -196,7 +210,20 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
           ))}
         </ul>
       </details>
+      {!!article.previous_versions?.length && <details>
+        <summary className="cursor-pointer">Versions précédentes</summary>
+        {[...article.previous_versions].reverse().map(version => (
+          <details className="mt-2 rounded border p-3" key={version.revision}>
+            <summary className="cursor-pointer">Version {version.revision} · {version.title}</summary>
+            <textarea className={field} aria-label={`Texte de la version ${version.revision}`}
+              value={version.body} rows={12} readOnly/>
+          </details>
+        ))}
+      </details>}
       {!validated && <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy} onClick={() => void regenerate(article.revision)}>
+          {regenerating ? "Génération en cours…" : "Générer une nouvelle version"}
+        </button>
         <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
           onClick={() => save(false)}>Enregistrer le brouillon</button>
         <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
