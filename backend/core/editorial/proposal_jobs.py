@@ -2,7 +2,7 @@ import json,logging
 from uuid import uuid4,uuid5,NAMESPACE_URL
 from core.automation.store import Lease,Busy
 from core.editorial.repository import PREFIX,_rows
-from core.editorial import proposals,proposal_corpus,proposal_generation,dossiers
+from core.editorial import dossier_opportunities,proposals,proposal_corpus,proposal_generation,dossiers
 TABLE=f'{PREFIX}_PROPOSAL_JOB'
 
 def latest(d):
@@ -17,7 +17,7 @@ def latest(d):
 def save(j):
     _rows(f'UPDATE `{TABLE}` SET STATE=PARSE_JSON(@s),UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_JOB=@id',{'id':j['id'],'s':json.dumps(j,ensure_ascii=False,default=str)})
 
-def start(d,language,formats,instructions,corpus_type="NEWS"):
+def start(d,language,formats,instructions,corpus_type="NEWS",opportunity_ids=()):
     with Lease('editorial-proposal-start/'+d):
         dossier = dossiers.read_dossier(d)
         if dossier['merged_into_dossier_id']:
@@ -26,8 +26,20 @@ def start(d,language,formats,instructions,corpus_type="NEWS"):
         if j and j['status']!='COMPLETE': return j
         ids=proposals.selected(d) if corpus_type!='DOCUMENTS' else []
         documents=proposal_corpus.document_sources(d) if corpus_type!='NEWS' else {}
+        selected_opportunities = []
+        if opportunity_ids:
+            if corpus_type != 'NEWS':
+                raise ValueError('Les opportunités sélectionnées utilisent leur corpus d’actualités.')
+            by_id = {item['id']:item for item in dossier_opportunities.list_opportunities(d)}
+            requested = list(dict.fromkeys(opportunity_ids))
+            if any(id not in by_id for id in requested):
+                raise ValueError('Une opportunité sélectionnée ne fait plus partie du dossier.')
+            selected_opportunities = [by_id[id] for id in requested]
+            allowed = {id for item in selected_opportunities for id in item['content_ids']}
+            ids = [id for id in ids if id in allowed]
         if not ids and not documents: raise ValueError('Corpus vide.')
         j=dict(id=str(uuid4()),dossier=d,language=language,formats=formats,instructions=instructions,ids=ids,documents=documents,corpus_type=corpus_type,status='QUEUED',cursor=0,notes=[],error=None)
+        if selected_opportunities: j['opportunities']=selected_opportunities
         _rows(f'INSERT INTO `{TABLE}` (ID_JOB,ID_DOSSIER,STATE,CREATED_AT,UPDATED_AT) VALUES (@id,@d,PARSE_JSON(@s),CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())',{'id':j['id'],'d':d,'s':json.dumps(j)})
         return j
 
@@ -55,4 +67,4 @@ def run(d,id):
     except Busy: return
 
 def public(j):
-    return {k:v for k,v in j.items() if k not in {'batches','notes','result','ids','documents'}} if j else None
+    return {k:v for k,v in j.items() if k not in {'batches','notes','result','ids','documents','opportunities'}} if j else None
