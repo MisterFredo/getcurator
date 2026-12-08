@@ -37,10 +37,19 @@ class WeeklyReviewRequest(BaseModel):
     week_end: CalendarDate
     available_from: CalendarDate
 
+class MasterDossierInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=500)
+    description: str = Field(default="", max_length=20000)
+    angle: str = Field(default="", max_length=20000)
+
+
 class DecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["PENDING", "RETAINED", "DISMISSED"]
     reason: str | None = Field(default=None, max_length=2000)
+    dossier_id: UUID | None = None
+    new_dossier: MasterDossierInput | None = None
 
 
 def action(call, *args):
@@ -161,16 +170,26 @@ def update_decision(review_id: UUID, topic_id: UUID, payload: DecisionRequest):
     review = review_history.read_review(str(review_id))
     if review is None:
         raise HTTPException(404, "Revue introuvable.")
-    try:
-        topic_decisions.set_decision(review, str(topic_id), payload.status, payload.reason)
-    except LookupError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    except store.Busy as exc:
-        raise HTTPException(409, "Décision en cours, réessaie.") from exc
+    if payload.status == "RETAINED":
+        destination = dossier_action(
+            dossier_opportunities.accept, review, str(topic_id),
+            str(payload.dossier_id) if payload.dossier_id else None,
+            payload.new_dossier.model_dump() if payload.new_dossier else None,
+            payload.reason,
+        )
+        return {**review_history.public_review(review), "retained_dossier_id": destination}
+    if payload.dossier_id or payload.new_dossier:
+        raise HTTPException(422, "Le rattachement requiert une opportunité retenue.")
+    dossier_action(topic_decisions.set_decision, review, str(topic_id), payload.status, payload.reason)
     return review_history.public_review(review)
 
 
-from core.editorial import dossier_merge, dossiers, dossier_jobs
+@router.post("/weekly-reviews/{review_id}/topics/{topic_id}/dossier-suggestion")
+def suggest_opportunity_dossier(review_id: UUID, topic_id: UUID):
+    return dossier_action(dossier_opportunities.suggest, _read_weekly_review(review_id), str(topic_id))
+
+
+from core.editorial import dossier_merge, dossier_opportunities, dossiers, dossier_jobs
 
 class DossierCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -259,6 +278,12 @@ class ProposalGenerationInput(BaseModel):
     language: Literal['FR','EN']='FR'
     formats: list[Literal['STUDY','ARTICLE','POST']]=Field(min_length=1,max_length=3)
     instructions: str=Field(default='',max_length=10000)
+    opportunity_ids: list[UUID]=Field(default_factory=list)
+
+@router.get('/dossiers/{dossier_id}/opportunities')
+def list_dossier_opportunities(dossier_id: UUID):
+    return {"opportunities": dossier_action(dossier_opportunities.list_opportunities, str(dossier_id))}
+
 
 @router.get('/dossiers/{dossier_id}/proposals')
 def get_proposals(dossier_id: UUID):
@@ -271,7 +296,7 @@ def create_proposal(dossier_id: UUID,payload: ProposalInput):
 @router.post('/dossiers/{dossier_id}/proposals/generate',status_code=202)
 def generate_proposals(dossier_id: UUID,payload: ProposalGenerationInput,background_tasks: BackgroundTasks):
     d=str(dossier_id)
-    job=dossier_action(proposal_jobs.start,d,payload.language,payload.formats,payload.instructions,payload.corpus_type)
+    job=dossier_action(proposal_jobs.start,d,payload.language,payload.formats,payload.instructions,payload.corpus_type,[str(id) for id in payload.opportunity_ids])
     background_tasks.add_task(proposal_jobs.run,d,job['id'])
     return {'job':proposal_jobs.public(job)}
 
