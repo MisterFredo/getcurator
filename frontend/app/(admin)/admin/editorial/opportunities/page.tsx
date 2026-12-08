@@ -4,6 +4,10 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
+type MasterDossier = {id:string;title:string;status:string;merged_into_dossier_id?:string|null};
+type DraftMaster = {title:string;description:string;angle:string};
+type Destination = {dossier_id:string} | {new_dossier:DraftMaster};
+
 type Decision = "PENDING" | "RETAINED" | "DISMISSED";
 
 type Dossier = {
@@ -110,16 +114,6 @@ function Bars({weeks}: {weeks: Dossier["weeks"]}) {
     </div>)}
   </div>;
 }
-function Enrichment({id}: {id:string}) {
-  const [state,setState]=useState<{status:string;targets:string[];results:Record<string,{status:string;integrated?:number;error?:string}>}|null>(null);
-  const [error,setError]=useState("");
-  const [busy,setBusy]=useState(false);
-  const url=`/editorial/weekly-reviews/${encodeURIComponent(id)}/enrichment`;
-  useEffect(()=>{let alive=true;let pending=false;async function refresh(){if(pending)return;pending=true;try{const result=await api.get(url);if(alive)setState(result);}catch(e){if(alive)setError(String(e));}finally{pending=false;}}void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{alive=false;clearInterval(timer);};},[url]);
-  const results=Object.values(state?.results??{});
-  return <section className="rounded-xl border bg-white p-4 space-y-2"><h2 className="font-semibold">Enrichissement des dossiers actifs</h2><p className="text-sm">{state?.status??"Chargement"} · {results.length}/{state?.targets.length??0} dossiers · {results.reduce((n,r)=>n+(r.integrated??0),0)} contenus intégrés</p><button className="rounded border px-3 py-2 text-sm" disabled={busy||state?.status==="COMPLETED"} onClick={async()=>{setBusy(true);setError("");try{await api.post(url,{});}catch(e){setError(String(e));}finally{setBusy(false);}}}>Lancer / reprendre l’enrichissement</button>{error&&<p className="text-red-700">{error}</p>}{results.filter(r=>r.error).map((r,i)=><p key={i} className="text-red-700 text-sm">{r.error}</p>)}</section>;
-}
-
 export default function WeeklyReviewPage() {
   const [history,setHistory] = useState<HistoryEntry[]>([]);
   const [review,setReview] = useState<Review>();
@@ -194,11 +188,19 @@ export default function WeeklyReviewPage() {
       try {await loadHistory();} catch(e) {setError("Revue enregistrée, historique non actualisé : " + message(e));}
     });
   }
-  async function decide(d: Dossier, status: Decision) {
+  const [retaining, setRetaining] = useState("");
+  const [retainedDossier, setRetainedDossier] = useState("");
+  async function decide(d: Dossier, status: Decision, destination?: Destination) {
     if (!review) return;
     await act(async () => {
-      const next: Review = await api.post(`${path}/${encodeURIComponent(review.id)}/topics/${encodeURIComponent(d.topic_id)}/decision`, {status});
-      setReview(next); setNotice("Décision enregistrée.");
+      const next: Review & {retained_dossier_id?: string} = await api.post(
+        `${path}/${encodeURIComponent(review.id)}/topics/${encodeURIComponent(d.topic_id)}/decision`,
+        {status, ...destination},
+      );
+      setReview(next);
+      setRetaining("");
+      setRetainedDossier(next.retained_dossier_id ?? "");
+      setNotice(status === "RETAINED" ? "Opportunité rattachée." : "Décision enregistrée.");
     });
   }
   const latest = history[0];
@@ -212,6 +214,8 @@ export default function WeeklyReviewPage() {
     <Link href="/admin/editorial" className="text-sm text-ratecard-blue underline">← Retour à Editorial</Link>
     <Link href="/admin/editorial/dossiers" className="text-sm text-ratecard-blue underline">Ouvrir les dossiers permanents</Link>
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Opportunités d’analyse</h1><p className="text-sm text-slate-500">Dossiers détectés sur quatre semaines glissantes</p></div><button className={button} disabled={busy} onClick={()=>void act(async()=>{const items=await loadHistory(); if(items[0]) display(await api.get(`${path}/${encodeURIComponent(items[0].id)}`));})}>Actualiser</button></header>
+    {notice==="Opportunité rattachée."&&retainedDossier&&<Link className="text-sm text-ratecard-blue underline"
+      href={`/admin/editorial/dossiers/${encodeURIComponent(retainedDossier)}`}>Ouvrir le dossier maître</Link>}
     <section className={panel}>
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Dernière semaine terminée {target && `· ${formatDay(target)}`}</h2><p className="text-sm text-slate-600">{windowStart && `Fenêtre prévue : ${formatDay(windowStart)} – ${formatDay(target)}. `}Générer après la fin du Cron Editorial.</p></div><button className={primary} disabled={busy||!target||!availableFrom} onClick={()=>void generate(target)}>{latest?.end===target && offset===0 ? "Régénérer la revue" : "Générer la revue"}</button></div>
       <details className="mt-3 text-sm"><summary className="cursor-pointer text-slate-600">Historique et paramètres avancés</summary><div className="mt-3 space-y-3 border-t pt-3">
@@ -223,15 +227,109 @@ export default function WeeklyReviewPage() {
     {busy&&<p role="status" className="text-sm text-slate-600">Chargement ou génération en cours…</p>}{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p role="status" className="text-sm text-emerald-700">{notice}</p>}
     {!review&&!busy&&<p className={panel}>Aucune revue affichée. Génère une revue ou ouvre une revue enregistrée.</p>}
     {review&&<>
-      <Enrichment key={review.id} id={review.id}/>
       <section className={panel}><h2 className="font-semibold">Revue du {formatDay(review.end)}</h2><p className="text-sm text-slate-600">{formatDay(review.start)} – {formatDay(review.end)} · {review.weeks}/4 semaines · {review.edition_count} Editorial · {review.topic_count} sujets candidats</p>{review.previous_review_end&&<p className="text-xs text-slate-500">Référence : {formatDay(review.previous_review_end)}</p>}{comparisonError&&<p className="text-xs text-amber-800">Comparaison indisponible : {comparisonError}</p>}{review.days_without_editions.length>0&&<details className="mt-2 text-sm text-amber-800"><summary>{review.days_without_editions.length} jours sans édition terminée</summary>{review.days_without_editions.join(", ")}</details>}</section>
       <div className="flex flex-wrap gap-2">{([['PENDING','À examiner'],['RETAINED','Retenus'],['DISMISSED','Dismissés']] as const).map(([id,label])=><button key={id} aria-pressed={decisionFilter===id} className={`${button} ${decisionFilter===id?"bg-blue-50 font-semibold":""}`} onClick={()=>setDecisionFilter(id)}>{label} · {review.dossiers.filter(d=>(d.decision_status??"PENDING")===id).length}</button>)}</div>
       <div className="grid grid-cols-3 gap-3">{categories.map(c=><button key={c.id} aria-pressed={filter===c.id} onClick={()=>setFilter(filter===c.id?"all":c.id)} className={`${panel} text-left ${filter===c.id?"ring-2 ring-ratecard-blue":""}`}><span className="block text-2xl font-semibold">{review.dossiers.filter(d=>d.status===c.id && (d.decision_status??"PENDING")===decisionFilter).length}</span><span className="text-sm">{c.label}</span></button>)}</div>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section className={`${panel} space-y-3`}><input aria-label="Rechercher un dossier" placeholder="Rechercher un dossier…" className="w-full rounded-lg border px-3 py-2 text-sm" value={search} onChange={e=>setSearch(e.target.value)}/><div className="flex flex-wrap gap-1">{(["all","ready","watch","new"] as const).map(s=><button key={s} aria-pressed={filter===s} className={`${button} ${filter===s?"bg-slate-100 font-semibold":""}`} onClick={()=>setFilter(s)}>{s==="all"?"Tous":statusLabel(s)}</button>)}</div><p className="text-xs text-slate-500">{rows.length} dossiers</p><div className="divide-y">{rows.map(({d,index})=><button key={index} aria-pressed={selectedIndex===index} onClick={()=>setSelected(index)} className={`w-full rounded p-3 text-left ${selectedIndex===index?"bg-blue-50":"hover:bg-slate-50"}`}><div className="font-medium text-ratecard-blue">{d.title}</div><div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><span className={`rounded px-2 py-1 ${statusColors[d.status]}`}>{statusLabel(d.status)}</span><span>{d.content_count} contenus</span>{comparison?.changes[index]&&<span className="text-slate-600">{changeLabels[comparison.changes[index].kind]}</span>}</div><div className="mt-2 flex items-center gap-1" aria-label="Contenus par semaine">{d.weeks.map(w=><span key={w.start} className="rounded bg-slate-100 px-2 py-1 text-xs" title={w.start}>{w.count}</span>)}</div></button>)}</div></section>
-        <section className={`${panel} space-y-4 xl:sticky xl:top-4`}>{dossier?<><div><span className={`rounded px-2 py-1 text-xs ${statusColors[dossier.status]}`}>{statusLabel(dossier.status)}</span><h2 className="mt-2 text-xl font-semibold">{dossier.title}</h2><p className="text-sm text-slate-500">{dossier.content_count} contenus distincts · {dossier.domain_count} domaines visibles</p></div><div className="flex flex-wrap gap-2">{dossier.decision_status!=="RETAINED"&&<button className={button} disabled={busy} onClick={()=>void decide(dossier,"RETAINED")}>Retenir</button>}{dossier.decision_status!=="DISMISSED"&&<button className={button} disabled={busy} onClick={()=>void decide(dossier,"DISMISSED")}>Dismiss</button>}{dossier.decision_status!=="PENDING"&&<button className={button} disabled={busy} onClick={()=>void decide(dossier,"PENDING")}>Restaurer</button>}</div>{dossier.carried_forward&&<p className="text-sm text-amber-800">Dossier conservé · enrichissement à confirmer</p>}<div className="rounded-lg bg-slate-50 p-3"><h3 className="text-sm font-semibold">Angle d’analyse proposé</h3><p className="mt-1">{dossier.angle||"Non renseigné"}</p></div><Bars weeks={dossier.weeks}/><div><h3 className="font-semibold">Cette semaine</h3><p className="text-sm">{dossier.development}</p></div>{change&&<details className="rounded border p-3 text-sm"><summary className="cursor-pointer font-medium">{changeLabels[change.kind]} · {change.added.length} contenus rattachés</summary><p className="mt-2">{change.removed_from_dossier} contenus retirés du dossier.</p>{change.previous.map((p,i)=><p key={i}>Avant : {p.title} · {statusLabel(p.status)}{p.match==="title"?" (titre seulement)":""}</p>)}<ul className="mt-2 space-y-1">{change.added.map(c=><li key={c.id}><Link className="underline" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link> · {c.new_to_window?"Nouveau dans le corpus":"Déjà dans le corpus"}</li>)}</ul></details>}<div><h3 className="font-semibold">Matière disponible</h3><p className="text-sm">{dossier.evidence||"Non renseignée"}</p></div><div><h3 className="font-semibold">À vérifier</h3><p className="text-sm">{dossier.missing||"Non renseigné"}</p></div><details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-semibold text-ratecard-blue">Voir les {dossier.contents.length} contenus associés</summary><ul className="mt-2 max-h-80 space-y-2 overflow-auto">{dossier.contents.map(c=><li key={c.id}><Link className="underline" target="_blank" rel="noopener noreferrer" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link>{sourceUrl(c.source_url)&&<a className="ml-2 text-ratecard-blue underline" href={sourceUrl(c.source_url)} target="_blank" rel="noopener noreferrer">Source ↗</a>}</li>)}</ul></details></>:<p className="text-sm text-slate-500">Aucun dossier correspondant.</p>}</section>
+        <section className={`${panel} space-y-4 xl:sticky xl:top-4`}>{dossier?<><div><span className={`rounded px-2 py-1 text-xs ${statusColors[dossier.status]}`}>{statusLabel(dossier.status)}</span><h2 className="mt-2 text-xl font-semibold">{dossier.title}</h2><p className="text-sm text-slate-500">{dossier.content_count} contenus distincts · {dossier.domain_count} domaines visibles</p></div><div className="flex flex-wrap gap-2">{dossier.decision_status!=="RETAINED"&&<button className={button} disabled={busy} onClick={()=>setRetaining(`${review.id}:${dossier.topic_id}`)}>Retenir</button>}{dossier.decision_status!=="DISMISSED"&&<button className={button} disabled={busy} onClick={()=>void decide(dossier,"DISMISSED")}>Dismiss</button>}{dossier.decision_status!=="PENDING"&&<button className={button} disabled={busy} onClick={()=>void decide(dossier,"PENDING")}>Restaurer</button>}</div>{retaining===`${review.id}:${dossier.topic_id}`&&<RetainOpportunity
+          key={retaining} busy={busy} url={`${path}/${encodeURIComponent(review.id)}/topics/${encodeURIComponent(dossier.topic_id)}`}
+          onCancel={()=>setRetaining("")} onConfirm={destination=>void decide(dossier,"RETAINED",destination)}/>}
+          {dossier.carried_forward&&<p className="text-sm text-amber-800">Dossier conservé · enrichissement à confirmer</p>}<div className="rounded-lg bg-slate-50 p-3"><h3 className="text-sm font-semibold">Angle d’analyse proposé</h3><p className="mt-1">{dossier.angle||"Non renseigné"}</p></div><Bars weeks={dossier.weeks}/><div><h3 className="font-semibold">Cette semaine</h3><p className="text-sm">{dossier.development}</p></div>{change&&<details className="rounded border p-3 text-sm"><summary className="cursor-pointer font-medium">{changeLabels[change.kind]} · {change.added.length} contenus rattachés</summary><p className="mt-2">{change.removed_from_dossier} contenus retirés du dossier.</p>{change.previous.map((p,i)=><p key={i}>Avant : {p.title} · {statusLabel(p.status)}{p.match==="title"?" (titre seulement)":""}</p>)}<ul className="mt-2 space-y-1">{change.added.map(c=><li key={c.id}><Link className="underline" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link> · {c.new_to_window?"Nouveau dans le corpus":"Déjà dans le corpus"}</li>)}</ul></details>}<div><h3 className="font-semibold">Matière disponible</h3><p className="text-sm">{dossier.evidence||"Non renseignée"}</p></div><div><h3 className="font-semibold">À vérifier</h3><p className="text-sm">{dossier.missing||"Non renseigné"}</p></div><details className="border-t pt-3 text-sm"><summary className="cursor-pointer font-semibold text-ratecard-blue">Voir les {dossier.contents.length} contenus associés</summary><ul className="mt-2 max-h-80 space-y-2 overflow-auto">{dossier.contents.map(c=><li key={c.id}><Link className="underline" target="_blank" rel="noopener noreferrer" href={`/admin/content/edit/${encodeURIComponent(c.id)}`}>{c.title||"Ouvrir le contenu"}</Link>{sourceUrl(c.source_url)&&<a className="ml-2 text-ratecard-blue underline" href={sourceUrl(c.source_url)} target="_blank" rel="noopener noreferrer">Source ↗</a>}</li>)}</ul></details></>:<p className="text-sm text-slate-500">Aucun dossier correspondant.</p>}</section>
       </div>
       {!!comparison?.unmatched.length&&<details className={panel}><summary className="cursor-pointer text-sm font-medium">{comparison.unmatched.length} anciens dossiers sans correspondance confirmée</summary><ul className="mt-2 space-y-2 text-sm">{comparison.unmatched.map((d,i)=><li key={i}>{d.title} · {d.still_in_corpus} contenus encore présents · {d.outside_current_corpus} sortis de la fenêtre{d.match==="ambiguous"?" · rapprochement ambigu":""}</li>)}</ul></details>}
     </>}
   </div>;
+}
+
+function RetainOpportunity({url,busy,onCancel,onConfirm}:{
+  url:string; busy:boolean; onCancel:()=>void; onConfirm:(destination:Destination)=>void;
+}) {
+  const [masters,setMasters] = useState<MasterDossier[]>();
+  const [loadingError,setLoadingError] = useState("");
+  const [loadingAttempt,setLoadingAttempt] = useState(0);
+  const [suggestionError,setSuggestionError] = useState("");
+  const [suggesting,setSuggesting] = useState(false);
+  const [reason,setReason] = useState("");
+  const [mode,setMode] = useState<"existing"|"new">("existing");
+  const [target,setTarget] = useState("");
+  const [draft,setDraft] = useState<DraftMaster>({title:"",description:"",angle:""});
+
+  useEffect(()=>{
+    let active=true;
+    async function load(){
+      const all:MasterDossier[]=[];
+      for(let offset=0;active;offset+=100){
+        const {dossiers}: {dossiers:MasterDossier[]} = await api.get(`/editorial/dossiers?limit=100&offset=${offset}`);
+        all.push(...dossiers.filter(d=>d.status==="ACTIVE"&&!d.merged_into_dossier_id));
+        if(dossiers.length<100)break;
+      }
+      if(active)setMasters(all.sort((a,b)=>a.title.localeCompare(b.title,"fr")||a.id.localeCompare(b.id)));
+    }
+    void load().catch(e=>{if(active)setLoadingError(message(e));});
+    return()=>{active=false;};
+  },[loadingAttempt]);
+
+  async function suggest(){
+    setSuggesting(true);
+    setSuggestionError("");
+    setReason("");
+    try{
+      const result: DraftMaster & {dossier_id:string|null; reason:string} = await api.post(`${url}/dossier-suggestion`,{});
+      setReason(result.reason);
+      if(result.dossier_id){
+        if(!masters?.some(d=>d.id===result.dossier_id))throw new Error("Ce dossier n’est plus disponible dans la liste.");
+        setTarget(result.dossier_id);
+        setMode("existing");
+      }else{
+        setDraft({title:result.title.slice(0,500),description:result.description.slice(0,20000),angle:result.angle.slice(0,20000)});
+        setMode("new");
+      }
+    }catch(e){setSuggestionError(message(e));}
+    finally{setSuggesting(false);}
+  }
+
+  const disabled=busy||suggesting;
+  const canRetain=mode==="existing"?!!target:!!draft.title.trim();
+  return <form className="space-y-3 rounded-lg border p-3" onSubmit={event=>{
+    event.preventDefault();
+    if(disabled||!canRetain)return;
+    onConfirm(mode==="existing"?{dossier_id:target}:{new_dossier:draft});
+  }}>
+    <h3 className="font-semibold">Retenir dans un dossier maître</h3>
+    <button className={button} type="button" disabled={disabled||!masters} onClick={()=>void suggest()}>
+      {suggesting?"Recherche du rattachement…":"Suggérer un dossier avec l’IA"}
+    </button>
+    {reason&&<p className="text-sm">{reason}</p>}
+    {suggestionError&&<p role="alert" className="text-red-700">{suggestionError}</p>}
+    <fieldset disabled={disabled} className="flex flex-wrap gap-3">
+      <legend className="sr-only">Destination</legend>
+      <label><input type="radio" checked={mode==="existing"} onChange={()=>setMode("existing")}/> Dossier existant</label>
+      <label><input type="radio" checked={mode==="new"} onChange={()=>setMode("new")}/> Créer un dossier maître</label>
+    </fieldset>
+    {mode==="existing" ? (
+      <label className="block">Dossier maître actif
+        <select className="block w-full rounded border p-2" value={target} onChange={e=>setTarget(e.target.value)}
+          disabled={disabled||!masters} required>
+          <option value="">{masters?"Choisir un dossier":"Chargement…"}</option>
+          {masters?.map(d=><option key={d.id} value={d.id}>{d.title} · {d.id.slice(0,8)}</option>)}
+        </select>
+      </label>
+    ) : (
+      <fieldset disabled={disabled} className="space-y-2">
+        <label className="block">Titre<input required maxLength={500} className="block w-full rounded border p-2"
+          value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
+        <label className="block">Périmètre<textarea maxLength={20000} className="block w-full rounded border p-2"
+          value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></label>
+        <label className="block">Question de suivi<textarea maxLength={20000} className="block w-full rounded border p-2"
+          value={draft.angle} onChange={e=>setDraft({...draft,angle:e.target.value})}/></label>
+      </fieldset>
+    )}
+    {loadingError&&<p role="alert" className="text-red-700">{loadingError} <button type="button" className={button}
+      onClick={()=>{setLoadingError("");setLoadingAttempt(value=>value+1);}}>Recharger les dossiers</button></p>}
+    <div className="flex gap-2">
+      <button type="submit" className={button} disabled={disabled||!canRetain}>Retenir l’opportunité</button>
+      <button type="button" className={button} disabled={disabled} onClick={onCancel}>Annuler</button>
+    </div>
+  </form>;
 }
