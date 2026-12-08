@@ -10,11 +10,30 @@ FIELDS = '''D.ID_DOSSIER AS id,D.ID_TOPIC AS topic_id,COALESCE(D.ORIGIN, 'WEEKLY
  D.DESCRIPTION AS description,D.EDITORIAL_ANGLE AS angle,D.STATUS AS status,
  D.ID_FIRST_REVIEW AS first_review_id,D.ID_LAST_REVIEW AS last_review_id,
  CAST(D.CREATED_AT AS STRING) AS created_at,CAST(D.UPDATED_AT AS STRING) AS updated_at,
- CAST(D.LAST_ENRICHED_AT AS STRING) AS last_enriched_at'''
+ CAST(D.LAST_ENRICHED_AT AS STRING) AS last_enriched_at,
+ D.MERGED_INTO_DOSSIER_ID AS merged_into_dossier_id,
+ CAST(D.MERGED_AT AS STRING) AS merged_at'''
 
 
 def identifier(topic):
     return str(uuid5(NAMESPACE_URL, 'getcurator:editorial-dossier:'+topic))
+
+
+def resolve_dossier_id(dossier_id):
+    visited = set()
+    while dossier_id not in visited:
+        visited.add(dossier_id)
+        rows = _rows(
+            f"SELECT MERGED_INTO_DOSSIER_ID AS target FROM `{TABLE}` WHERE ID_DOSSIER=@id",
+            {"id": dossier_id},
+        )
+        if not rows:
+            return None
+        target = rows[0]["target"]
+        if not target:
+            return dossier_id
+        dossier_id = target
+    raise ValueError("Cycle détecté dans les fusions de dossiers.")
 
 
 def list_dossiers(limit=100, offset=0):
@@ -81,33 +100,48 @@ def retain(review, topic):
 
 
 def enrich(review, topic):
-    id = identifier(topic['topic_id'])
-    with Lease('editorial-dossier/'+id) as lease:
-        rows = _rows(f'SELECT STATUS AS status FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
-        if not rows or rows[0]['status']!='ACTIVE':
+    source_id = identifier(topic['topic_id'])
+    while True:
+        id = resolve_dossier_id(source_id)
+        if id is None:
             return
-        lease.check()
-        corpus.merge_contents(id,[c['id'] for c in topic['contents']],review['id'])
-        lease.check()
-        _rows(f'''UPDATE `{TABLE}` D
-          SET ID_LAST_REVIEW=IF(S.last_end <= DATE(@end),@review,D.ID_LAST_REVIEW),
-              LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP()
-          FROM (
-            SELECT X.ID_DOSSIER,
-              COALESCE(MAX(R.WEEK_END),DATE '1900-01-01') AS last_end
-            FROM `{TABLE}` X
-            LEFT JOIN `{REVIEWS}` R ON R.REVIEW_ID=X.ID_LAST_REVIEW
-            WHERE X.ID_DOSSIER=@id
-            GROUP BY X.ID_DOSSIER
-          ) S
-          WHERE D.ID_DOSSIER=S.ID_DOSSIER AND D.ID_DOSSIER=@id
-            AND D.STATUS='ACTIVE' ''', {'id':id,'review':review['id'],'end':review['end']})
+        with Lease('editorial-dossier/'+id) as lease:
+            if resolve_dossier_id(source_id) != id:
+                continue
+            return _enrich_dossier(id, review, topic, lease)
+
+
+def _enrich_dossier(id, review, topic, lease):
+    rows = _rows(f'SELECT STATUS AS status FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
+    if not rows or rows[0]['status']!='ACTIVE':
+        return
+    lease.check()
+    corpus.merge_contents(id,[c['id'] for c in topic['contents']],review['id'])
+    lease.check()
+    _rows(f'''UPDATE `{TABLE}` D
+      SET ID_LAST_REVIEW=IF(S.last_end <= DATE(@end),@review,D.ID_LAST_REVIEW),
+          LAST_ENRICHED_AT=CURRENT_TIMESTAMP(),UPDATED_AT=CURRENT_TIMESTAMP()
+      FROM (
+        SELECT X.ID_DOSSIER,
+          COALESCE(MAX(R.WEEK_END),DATE '1900-01-01') AS last_end
+        FROM `{TABLE}` X
+        LEFT JOIN `{REVIEWS}` R ON R.REVIEW_ID=X.ID_LAST_REVIEW
+        WHERE X.ID_DOSSIER=@id
+        GROUP BY X.ID_DOSSIER
+      ) S
+      WHERE D.ID_DOSSIER=S.ID_DOSSIER AND D.ID_DOSSIER=@id
+        AND D.STATUS='ACTIVE' ''', {'id':id,'review':review['id'],'end':review['end']})
 
 
 def sync_review(review):
-    active = {r['topic_id'] for r in _rows(f"SELECT ID_TOPIC AS topic_id FROM `{TABLE}` WHERE STATUS='ACTIVE' AND ID_TOPIC IS NOT NULL", {})}
+    topics = {r['topic_id'] for r in _rows(f"""
+      SELECT ID_TOPIC AS topic_id FROM `{TABLE}`
+      WHERE ID_TOPIC IS NOT NULL AND (
+        STATUS='ACTIVE' OR NULLIF(MERGED_INTO_DOSSIER_ID, '') IS NOT NULL
+      )
+    """, {})}
     for topic in review['dossiers']:
-        if topic['topic_id'] in active:
+        if topic['topic_id'] in topics:
             enrich(review,topic)
 
 
@@ -135,7 +169,8 @@ def update(id,title,description,angle,status):
     if status not in {'ACTIVE','PAUSED','ARCHIVED','DISMISSED'} or not title.strip():
         raise ValueError('Titre ou statut invalide.')
     with Lease('editorial-dossier/'+id):
-        read_dossier(id)
+        if read_dossier(id)['merged_into_dossier_id']:
+            raise ValueError('Ce dossier a été fusionné.')
         _rows(f'''UPDATE `{TABLE}` SET TITLE=@title,DESCRIPTION=@description,EDITORIAL_ANGLE=@angle,
           STATUS=@status,ARCHIVED_AT=IF(@status='ARCHIVED',COALESCE(ARCHIVED_AT,CURRENT_TIMESTAMP()),NULL),
           UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id''',
@@ -145,6 +180,8 @@ def update(id,title,description,angle,status):
 
 def change_content(id,content_id,status):
     with Lease('editorial-dossier/'+id):
+        if resolve_dossier_id(id) != id:
+            raise ValueError('Dossier introuvable ou fusionné.')
         corpus.set_status(id,content_id,status)
     return read_dossier(id)
 
@@ -153,9 +190,11 @@ def change_status(id, status):
     if status not in {'ACTIVE', 'DISMISSED'}:
         raise ValueError('Statut invalide.')
     with Lease('editorial-dossier/'+id):
-        rows = _rows(f'SELECT STATUS AS status FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
+        rows = _rows(f'SELECT STATUS AS status, MERGED_INTO_DOSSIER_ID AS merged_into FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
         if not rows:
             raise LookupError('Dossier introuvable.')
+        if rows[0]['merged_into']:
+            raise ValueError('Ce dossier a été fusionné.')
         current = rows[0]['status']
         if current != status:
             if status == 'ACTIVE' and current != 'DISMISSED':
