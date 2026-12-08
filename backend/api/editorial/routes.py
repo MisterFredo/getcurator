@@ -170,7 +170,7 @@ def update_decision(review_id: UUID, topic_id: UUID, payload: DecisionRequest):
     return review_history.public_review(review)
 
 
-from core.editorial import dossiers, dossier_jobs
+from core.editorial import dossier_merge, dossiers, dossier_jobs
 
 class DossierCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -214,6 +214,16 @@ def backfill_dossiers(background_tasks: BackgroundTasks):
             raise HTTPException(409, "Initialisation en cours, réessaie.")
     background_tasks.add_task(dossier_jobs.run, job['id'])
     return {"job": dossier_jobs.public(job)}
+
+class DossierMergeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_id: UUID
+
+
+@router.post("/dossiers/{dossier_id}/merge")
+def merge_dossier(dossier_id: UUID, payload: DossierMergeInput):
+    return dossier_action(dossier_merge.merge_dossiers, str(dossier_id), str(payload.target_id))
+
 
 @router.get("/dossiers/{dossier_id}")
 def read_dossier(dossier_id: UUID):
