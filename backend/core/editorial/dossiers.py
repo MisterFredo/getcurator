@@ -88,6 +88,11 @@ def create_manual(title, description, angle):
 
 def retain(review, topic):
     # Caller holds the topic lease. Existing paused/archived dossiers stay unchanged.
+    from core.editorial.dossier_opportunities import dossier_for_topic
+    linked_id = dossier_for_topic(topic['topic_id'])
+    if linked_id:
+        enrich(review, topic)
+        return resolve_dossier_id(linked_id)
     id = identifier(topic['topic_id'])
     _rows(f'''MERGE `{TABLE}` T USING (SELECT @id id) S ON T.ID_DOSSIER=S.id
       WHEN NOT MATCHED THEN INSERT (ID_DOSSIER,ID_TOPIC,TITLE,DESCRIPTION,EDITORIAL_ANGLE,
@@ -100,7 +105,8 @@ def retain(review, topic):
 
 
 def enrich(review, topic):
-    source_id = identifier(topic['topic_id'])
+    from core.editorial.dossier_opportunities import dossier_for_topic
+    source_id = dossier_for_topic(topic['topic_id']) or identifier(topic['topic_id'])
     while True:
         id = resolve_dossier_id(source_id)
         if id is None:
@@ -134,11 +140,15 @@ def _enrich_dossier(id, review, topic, lease):
 
 
 def sync_review(review):
+    from core.editorial.dossier_opportunities import TABLE as opportunities
     topics = {r['topic_id'] for r in _rows(f"""
       SELECT ID_TOPIC AS topic_id FROM `{TABLE}`
       WHERE ID_TOPIC IS NOT NULL AND (
         STATUS='ACTIVE' OR NULLIF(MERGED_INTO_DOSSIER_ID, '') IS NOT NULL
-      )
+      ) AND ID_TOPIC NOT IN (SELECT ID_TOPIC FROM `{opportunities}`)
+      UNION DISTINCT
+      SELECT O.ID_TOPIC AS topic_id FROM `{opportunities}` O
+      JOIN `{DECISIONS}` T USING (ID_TOPIC) WHERE T.STATUS='RETAINED'
     """, {})}
     for topic in review['dossiers']:
         if topic['topic_id'] in topics:
