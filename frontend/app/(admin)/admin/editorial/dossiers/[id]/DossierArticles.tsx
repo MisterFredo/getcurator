@@ -1,0 +1,207 @@
+"use client";
+
+import {useEffect, useRef, useState} from "react";
+import {api} from "@/lib/api";
+
+type Proposal = {
+  id: string;
+  title: string;
+  angle: string;
+  format: string;
+  status: string;
+  production_type?: string | null;
+  knowledge_analysis?: {article_brief?: Partial<Brief>};
+};
+type Brief = {reader: string; thesis: string; implications: string};
+type Source = {ref: string; title: string; url?: string | null; page?: number | null};
+type Article = {
+  revision: number;
+  status: "DRAFT" | "VALIDATED";
+  title: string;
+  body: string;
+  sources: Source[];
+};
+type Response = {proposal: Proposal; article: Article | null};
+
+const button = "rounded-lg border px-3 py-2 text-sm disabled:opacity-50";
+const field = "mt-1 block w-full rounded border p-2";
+
+function proposalBrief(proposal: Proposal): Brief {
+  const suggested = proposal.knowledge_analysis?.article_brief;
+  return {reader: suggested?.reader ?? "", thesis: suggested?.thesis || proposal.angle || "",
+    implications: suggested?.implications ?? ""};
+}
+
+export default function DossierArticles({path, onProduced}: {path: string; onProduced: () => void}) {
+  const [proposals, setProposals] = useState<Proposal[]>();
+  const [selectedId, setSelectedId] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void api.get(`${path}/proposals`).then(({proposals}: {proposals: Proposal[]}) => {
+      if (active) {
+        setProposals(proposals.filter(p => p.format === "ARTICLE" &&
+          (p.status === "RETAINED" || p.production_type === "ARTICLE")));
+      }
+    }).catch((e: unknown) => {if (active) setError(String(e));});
+    return () => {active = false;};
+  }, [path]);
+
+  return (
+    <section className="space-y-4 rounded-xl border bg-white p-5">
+      <h2 className="text-xl font-semibold">Produire un article</h2>
+      {error ? <p role="alert" className="text-red-700">{error}</p> : !proposals ? (
+        <p role="status">Chargement des propositions…</p>
+      ) : proposals.length === 0 ? (
+        <p>Retiens une proposition de format Article dans l’onglet Propositions pour commencer.</p>
+      ) : (
+        <>
+          <label className="block">
+            Proposition
+            <select className={field} value={selectedId} onChange={event => setSelectedId(event.target.value)}>
+              <option value="">Choisir une proposition</option>
+              {proposals.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
+          </label>
+          {selectedId && <ArticleEditor key={selectedId}
+            url={`${path}/proposals/${encodeURIComponent(selectedId)}/article`} onProduced={onProduced}/>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void}) {
+  const [result, setResult] = useState<Response>();
+  const [brief, setBrief] = useState<Brief>({reader: "", thesis: "", implications: ""});
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [notice, setNotice] = useState("");
+  const pending = useRef(false);
+
+  function apply(response: Response) {
+    setResult(response);
+    setTitle(response.article?.title ?? "");
+    setBody(response.article?.body ?? "");
+  }
+
+  useEffect(() => {
+    let active = true;
+    void api.get(url).then((response: Response) => {
+      if (!active) return;
+      apply(response);
+      setBrief(proposalBrief(response.proposal));
+    }).catch((e: unknown) => {if (active) setError(String(e));});
+    return () => {active = false;};
+  }, [url, reload]);
+
+  async function submit(endpoint: string, payload: object, message: string, action?: "generate" | "brief") {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response: Response = await api.post(endpoint, payload);
+      apply(response);
+      if (action === "brief") setBrief(proposalBrief(response.proposal));
+      setNotice(message);
+      if (action === "generate") onProduced();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const retry = <button type="button" className={button} disabled={busy} onClick={() => {
+    if (result?.article && (title !== result.article.title || body !== result.article.body) &&
+      !window.confirm("Recharger la version enregistrée et abandonner les modifications locales ?")) return;
+    setError("");
+    setReload(value => value + 1);
+  }}>Recharger l’article</button>;
+  const alert = error && <div role="alert" className="space-y-2 text-red-700"><p>{error}</p>{retry}</div>;
+  if (!result) return alert || <p role="status">Chargement de l’article…</p>;
+
+  const article = result.article;
+  const storedBrief = result.proposal.knowledge_analysis?.article_brief;
+  const hasFullBrief = !!(storedBrief?.reader?.trim() && storedBrief?.thesis?.trim() && storedBrief?.implications?.trim());
+  if (!article) return (
+    <form className="space-y-3" onSubmit={event => {
+      event.preventDefault();
+      void submit(`${url}/generate`, brief, "Brouillon généré.", "generate");
+    }}>
+      {alert}
+      {notice && <p role="status">{notice}</p>}
+      {!hasFullBrief && <button type="button" className={button} disabled={busy} onClick={() => {
+        const original = proposalBrief(result.proposal);
+        if ((brief.reader !== original.reader || brief.thesis !== original.thesis ||
+          brief.implications !== original.implications) &&
+          !window.confirm("Remplacer les modifications locales par un brief proposé par le LLM ?")) return;
+        void submit(`${url}/brief`, {}, "Brief proposé. Tu peux le reprendre ou l’ajuster.", "brief");
+      }}>Proposer le brief avec l’IA</button>}
+      <label className="block">Lecteur visé
+        <input className={field} required maxLength={1000} disabled={busy} value={brief.reader}
+          onChange={e => setBrief({...brief, reader: e.target.value})}/>
+      </label>
+      <label className="block">Thèse à défendre
+        <textarea className={field} required maxLength={2000} disabled={busy} value={brief.thesis}
+          onChange={e => setBrief({...brief, thesis: e.target.value})}/>
+      </label>
+      <label className="block">Implications à examiner
+        <textarea className={field} required maxLength={3000} disabled={busy} value={brief.implications}
+          onChange={e => setBrief({...brief, implications: e.target.value})}/>
+      </label>
+      <button className={button} disabled={busy || !brief.reader.trim() || !brief.thesis.trim() || !brief.implications.trim()}>
+        {busy ? "Génération en cours…" : "Générer le brouillon"}
+      </button>
+    </form>
+  );
+
+  const validated = article.status === "VALIDATED";
+  function save(validate: boolean) {
+    if (busy || validated || !title.trim() || !body.trim()) return;
+    if (validate && !window.confirm("Valider cette version de l’article ?")) return;
+    void submit(url, {title, body, revision: article!.revision, validate},
+      validate ? "Article validé." : "Brouillon enregistré.");
+  }
+  return (
+    <div className="space-y-3">
+      {alert}
+      {notice && <p role="status">{notice}</p>}
+      <p className="text-sm text-slate-600">{validated ? "Validé" : "Brouillon"} · Version {article.revision}</p>
+      <label className="block">Titre
+        <input className={field} maxLength={500} readOnly={validated || busy} value={title}
+          onChange={e => setTitle(e.target.value)}/>
+      </label>
+      <label className="block">Article (Markdown)
+        <textarea className={field} rows={18} maxLength={30000} readOnly={validated || busy} value={body}
+          onChange={e => setBody(e.target.value)}/>
+      </label>
+      <details>
+        <summary className="cursor-pointer">Sources du brouillon</summary>
+        <ul className="mt-2 space-y-1">
+          {article.sources.map(source => (
+            <li key={source.ref}>
+              [{source.ref}] {source.url && /^https?:\/\//i.test(source.url) ? (
+                <a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+              ) : source.title}
+              {source.page != null && ` · page ${source.page}`}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {!validated && <div className="flex flex-wrap gap-2">
+        <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
+          onClick={() => save(false)}>Enregistrer le brouillon</button>
+        <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
+          onClick={() => save(true)}>Valider l’article</button>
+      </div>}
+    </div>
+  );
+}
