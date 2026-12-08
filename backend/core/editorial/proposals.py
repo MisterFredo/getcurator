@@ -39,6 +39,9 @@ def save(dossier,p,id=None,origin='MANUAL'):
 
 def edit(dossier,p,id=None):
     with Lease('editorial-proposals/'+dossier):
+        from core.editorial.dossiers import resolve_dossier_id
+        if resolve_dossier_id(dossier) != dossier:
+            raise ValueError('Dossier introuvable ou fusionné.')
         if id and not any(x['id']==id and x['status'] in {'PENDING','RETAINED','DISMISSED'} for x in list_proposals(dossier)): raise LookupError('Proposition introuvable ou verrouillée.')
         from core.editorial.proposal_corpus import document_sources
         old=next((x for x in list_proposals(dossier) if x['id']==id),{})
