@@ -463,3 +463,13 @@ def save_proposal_article(dossier_id: UUID, proposal_id: UUID, payload: ArticleS
 @router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/brief")
 def prepare_proposal_article_brief(dossier_id: UUID, proposal_id: UUID):
     return dossier_action(article_service.prepare_brief, str(dossier_id), str(proposal_id))
+
+
+class ArticleRegenerateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/regenerate")
+def regenerate_proposal_article(dossier_id: UUID, proposal_id: UUID, payload: ArticleRegenerateInput):
+    return dossier_action(article_service.regenerate, str(dossier_id), str(proposal_id), payload.revision)
