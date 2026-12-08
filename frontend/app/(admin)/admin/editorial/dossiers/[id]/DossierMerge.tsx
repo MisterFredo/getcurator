@@ -55,7 +55,7 @@ export default function DossierMerge({
         if (dossiers.length < 100) break;
       }
       if (!cancelled) {
-        setCandidates([...byId.values()].sort((a, b) => a.title.localeCompare(b.title, "fr") || a.id.localeCompare(b.id)));
+        setCandidates(Array.from(byId.values()).sort((a, b) => a.title.localeCompare(b.title, "fr") || a.id.localeCompare(b.id)));
       }
     }
 
