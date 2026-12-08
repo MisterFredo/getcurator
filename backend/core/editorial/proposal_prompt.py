@@ -9,3 +9,9 @@ FINAL += (
     'implications (conséquences concrètes à examiner pour ce lecteur, 3000 caractères maximum). '
     'Ancre cette thèse dans les arguments et les sources de la proposition.'
 )
+
+FINAL += (
+    ' Si selected_opportunities est fourni, oriente les propositions sur ce périmètre. '
+    'Pour plusieurs opportunités, propose une lecture transversale lorsque des preuves communes '
+    'ou complémentaires l’étayent. N’invente pas de lien entre les signaux.'
+)
