@@ -6,7 +6,12 @@ from core.editorial import proposals,proposal_corpus,proposal_generation,dossier
 TABLE=f'{PREFIX}_PROPOSAL_JOB'
 
 def latest(d):
-    rows=_rows(f'SELECT TO_JSON_STRING(STATE) AS state FROM `{TABLE}` WHERE ID_DOSSIER=@d ORDER BY CREATED_AT DESC,ID_JOB DESC LIMIT 1',{'d':d})
+    rows = _rows(f'''SELECT TO_JSON_STRING(STATE) AS state FROM `{TABLE}`
+      WHERE ID_DOSSIER=@d
+      ORDER BY CASE JSON_VALUE(STATE, '$.status')
+        WHEN 'RUNNING' THEN 0 WHEN 'QUEUED' THEN 0 WHEN 'FAILED' THEN 1 ELSE 2
+      END, CREATED_AT DESC, ID_JOB DESC
+      LIMIT 1''', {'d':d})
     return json.loads(rows[0]['state']) if rows else None
 
 def save(j):
@@ -14,9 +19,12 @@ def save(j):
 
 def start(d,language,formats,instructions,corpus_type="NEWS"):
     with Lease('editorial-proposal-start/'+d):
+        dossier = dossiers.read_dossier(d)
+        if dossier['merged_into_dossier_id']:
+            raise ValueError('Ce dossier a été fusionné.')
         j=latest(d)
         if j and j['status']!='COMPLETE': return j
-        dossiers.read_dossier(d); ids=proposals.selected(d) if corpus_type!='DOCUMENTS' else []
+        ids=proposals.selected(d) if corpus_type!='DOCUMENTS' else []
         documents=proposal_corpus.document_sources(d) if corpus_type!='NEWS' else {}
         if not ids and not documents: raise ValueError('Corpus vide.')
         j=dict(id=str(uuid4()),dossier=d,language=language,formats=formats,instructions=instructions,ids=ids,documents=documents,corpus_type=corpus_type,status='QUEUED',cursor=0,notes=[],error=None)
@@ -26,6 +34,8 @@ def start(d,language,formats,instructions,corpus_type="NEWS"):
 def run(d,id):
     try:
         with Lease('editorial-proposal-worker/'+d) as lease:
+            if dossiers.resolve_dossier_id(d) != d:
+                return
             j=latest(d)
             if not j or j['id']!=id or j['status']=='COMPLETE': return
             try:
