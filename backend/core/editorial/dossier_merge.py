@@ -6,7 +6,7 @@ from google.api_core.exceptions import BadRequest
 
 from core.automation.store import Lease
 from core.editorial import dossier_contents, dossier_documents, dossier_search
-from core.editorial import dossiers, proposal_jobs, proposals
+from core.editorial import dossier_opportunities, dossiers, proposal_jobs, proposals
 from core.editorial.repository import _rows
 
 
@@ -138,6 +138,8 @@ def _merge_sql():
             AND NOT EXISTS (SELECT 1 FROM `{plan}` WHERE ID_DOSSIER=@target);
 
           UPDATE `{proposal}` SET ID_DOSSIER=@target WHERE ID_DOSSIER=@source;
+          UPDATE `{dossier_opportunities.TABLE}`
+          SET ID_DOSSIER=@target, UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@source;
 
           UPDATE `{dossier}`
           SET STATUS='ARCHIVED', ARCHIVED_AT=COALESCE(ARCHIVED_AT, CURRENT_TIMESTAMP()),
