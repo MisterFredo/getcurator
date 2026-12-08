@@ -23,6 +23,11 @@ def analyze(batch):
 
 def generate(job,history):
     data={'notes':job['notes'],'history':history,'language':job['language'],'formats':job['formats'],'instructions':job['instructions']}
+    chosen = job.get('opportunities', [])
+    if chosen:
+        data['selected_opportunities'] = [
+            {key: item[key] for key in ('title','angle','development','date')} for item in chosen
+        ]
     if len(json.dumps(data,ensure_ascii=False))>180000: raise ValueError('Consolidation trop volumineuse : réduire le corpus sélectionné.')
     result=call(FINAL,data)['proposals']; out=[]; seen={(p['format'],p['title'].strip().casefold()) for p in history}
     if not isinstance(result,list): raise ValueError('Propositions invalides.')
@@ -33,6 +38,12 @@ def generate(job,history):
             if not isinstance(analysis, dict):
                 raise ValueError('Analyse de proposition Article invalide.')
             analysis = {**analysis, 'article_brief': validate_brief(analysis.get('article_brief'))}
+        if chosen:
+            if not isinstance(analysis, dict):
+                raise ValueError('Analyse de proposition invalide.')
+            analysis = {**analysis, 'opportunities': [
+                {key: item[key] for key in ('id','title','date')} for item in chosen
+            ]}
         p['knowledge_analysis']=analysis
         p.update(language=job['language'],instructions=job['instructions'],status='PENDING')
         refs=job.get('documents',{})
