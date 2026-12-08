@@ -132,7 +132,7 @@ def backfill():
 
 
 def update(id,title,description,angle,status):
-    if status not in {'ACTIVE','PAUSED','ARCHIVED'} or not title.strip():
+    if status not in {'ACTIVE','PAUSED','ARCHIVED','DISMISSED'} or not title.strip():
         raise ValueError('Titre ou statut invalide.')
     with Lease('editorial-dossier/'+id):
         read_dossier(id)
@@ -146,4 +146,21 @@ def update(id,title,description,angle,status):
 def change_content(id,content_id,status):
     with Lease('editorial-dossier/'+id):
         corpus.set_status(id,content_id,status)
+    return read_dossier(id)
+
+
+def change_status(id, status):
+    if status not in {'ACTIVE', 'DISMISSED'}:
+        raise ValueError('Statut invalide.')
+    with Lease('editorial-dossier/'+id):
+        rows = _rows(f'SELECT STATUS AS status FROM `{TABLE}` WHERE ID_DOSSIER=@id', {'id':id})
+        if not rows:
+            raise LookupError('Dossier introuvable.')
+        current = rows[0]['status']
+        if current != status:
+            if status == 'ACTIVE' and current != 'DISMISSED':
+                raise ValueError('Seul un dossier écarté peut être restauré ici.')
+            _rows(f"""UPDATE `{TABLE}` SET STATUS=@status, ARCHIVED_AT=NULL,
+                UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id AND STATUS=@current""",
+                {'id':id,'status':status,'current':current})
     return read_dossier(id)
