@@ -400,3 +400,41 @@ class DossierStatusInput(BaseModel):
 @router.post('/dossiers/{dossier_id}/status')
 def change_dossier_status(dossier_id: UUID, payload: DossierStatusInput):
     return dossier_action(dossiers.change_status, str(dossier_id), payload.status)
+
+
+from core.editorial import article_service
+
+
+class ArticleBriefInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reader: str = Field(min_length=1, max_length=1000)
+    thesis: str = Field(min_length=1, max_length=2000)
+    implications: str = Field(min_length=1, max_length=3000)
+
+
+class ArticleSaveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=500)
+    body: str = Field(min_length=1, max_length=30000)
+    validate: bool = False
+
+
+@router.get("/dossiers/{dossier_id}/proposals/{proposal_id}/article")
+def read_proposal_article(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(article_service.read, str(dossier_id), str(proposal_id))
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/generate")
+def generate_proposal_article(dossier_id: UUID, proposal_id: UUID, payload: ArticleBriefInput):
+    return dossier_action(article_service.generate, str(dossier_id), str(proposal_id), payload.model_dump())
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article")
+def save_proposal_article(dossier_id: UUID, proposal_id: UUID, payload: ArticleSaveInput):
+    return dossier_action(article_service.save, str(dossier_id), str(proposal_id), payload.model_dump())
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/brief")
+def prepare_proposal_article_brief(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(article_service.prepare_brief, str(dossier_id), str(proposal_id))
