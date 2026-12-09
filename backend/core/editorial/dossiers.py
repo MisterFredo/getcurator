@@ -1,4 +1,5 @@
 from uuid import uuid4, uuid5, NAMESPACE_URL
+from config import BQ_DATASET, BQ_PROJECT
 from core.editorial.repository import PREFIX, _rows
 from core.editorial import dossier_contents as corpus
 from core.automation.store import Lease
@@ -12,7 +13,9 @@ FIELDS = '''D.ID_DOSSIER AS id,D.ID_TOPIC AS topic_id,COALESCE(D.ORIGIN, 'WEEKLY
  CAST(D.CREATED_AT AS STRING) AS created_at,CAST(D.UPDATED_AT AS STRING) AS updated_at,
  CAST(D.LAST_ENRICHED_AT AS STRING) AS last_enriched_at,
  D.MERGED_INTO_DOSSIER_ID AS merged_into_dossier_id,
- CAST(D.MERGED_AT AS STRING) AS merged_at'''
+ CAST(D.MERGED_AT AS STRING) AS merged_at,
+ D.ID_UNIVERSE AS universe_id,D.ID_REFERENT_USER AS referent_user_id,
+ COALESCE(D.MONDAY_FOLLOWUP,FALSE) AS monday_followup'''
 
 
 def identifier(topic):
@@ -175,16 +178,34 @@ def backfill():
     return {'recovered':len(done),'missing':missing}
 
 
-def update(id,title,description,angle,status):
+def update(id,title,description,angle,status,settings=None):
     if status not in {'ACTIVE','PAUSED','ARCHIVED','DISMISSED'} or not title.strip():
         raise ValueError('Titre ou statut invalide.')
-    with Lease('editorial-dossier/'+id):
-        if read_dossier(id)['merged_into_dossier_id']:
+    settings = settings or {}
+    with Lease('editorial-dossier/'+id) as lease:
+        previous = read_dossier(id)
+        if previous['merged_into_dossier_id']:
             raise ValueError('Ce dossier a été fusionné.')
+        universe_id = settings.get('universe_id', previous['universe_id'])
+        referent_id = settings.get('referent_user_id', previous['referent_user_id'])
+        followup = settings.get('monday_followup', previous['monday_followup'])
+        if universe_id and universe_id != previous['universe_id']:
+            universe_table = f'{BQ_PROJECT}.{BQ_DATASET}.RATECARD_UNIVERSE'
+            if not _rows(f'SELECT ID_UNIVERSE FROM `{universe_table}` WHERE ID_UNIVERSE=@id LIMIT 1',
+                         {'id': universe_id}):
+                raise ValueError('Univers GetCurator introuvable.')
+        if referent_id and referent_id != previous['referent_user_id']:
+            from core.user.user_service import get_user_by_id
+            user = get_user_by_id(referent_id)
+            if not user or user.get('IS_ACTIVE') is False:
+                raise ValueError('Choisis un utilisateur ou un expert GetCurator actif.')
+        lease.check()
         _rows(f'''UPDATE `{TABLE}` SET TITLE=@title,DESCRIPTION=@description,EDITORIAL_ANGLE=@angle,
           STATUS=@status,ARCHIVED_AT=IF(@status='ARCHIVED',COALESCE(ARCHIVED_AT,CURRENT_TIMESTAMP()),NULL),
-          UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id''',
-          {'id':id,'title':title.strip(),'description':description,'angle':angle,'status':status})
+          ID_UNIVERSE=NULLIF(@universe,''),ID_REFERENT_USER=NULLIF(@referent,''),
+          MONDAY_FOLLOWUP=@followup,UPDATED_AT=CURRENT_TIMESTAMP() WHERE ID_DOSSIER=@id''',
+          {'id':id,'title':title.strip(),'description':description,'angle':angle,'status':status,
+           'universe':universe_id or '', 'referent':referent_id or '', 'followup':followup})
     return read_dossier(id)
 
 
