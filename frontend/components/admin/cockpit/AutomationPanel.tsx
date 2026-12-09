@@ -14,7 +14,8 @@ type Kind =
   | "editorial"
   | "digests"
   | "monthly"
-  | "weekly_review";
+  | "weekly_review"
+  | "editorial_monday";
 
 type Summary = {
   id: string;
@@ -65,6 +66,7 @@ const NAMES: Record<Kind, string> = {
   digests: "Digests · Utilisateurs et experts",
   monthly: "Monthly · Utilisateurs et experts",
   weekly_review: "Opportunités d’analyse · Weekly Review",
+  editorial_monday: "File éditoriale du lundi",
 };
 
 const SCHEDULES: Record<Kind, string> = {
@@ -74,6 +76,7 @@ const SCHEDULES: Record<Kind, string> = {
   digests: "Lundi · 03h00",
   monthly: "1er du mois · 05h00",
   weekly_review: "Lundi · 03h00",
+  editorial_monday: "Lundi · 07h00",
 };
 
 const LABELS: Record<string, string> = {
@@ -96,6 +99,7 @@ const KINDS: Kind[] = [
   "editorial",
   "digests",
   "weekly_review",
+  "editorial_monday",
   "monthly",
 ];
 
@@ -419,12 +423,19 @@ export default function AutomationPanel() {
 
       <p className="text-xs text-gray-500">
         Sans période : dernière échéance due.
-        Pour Éditorial, Digest et Weekly Review,
+        Pour Éditorial, Digest, Weekly Review et la file du lundi,
         indiquer le lundi de la semaine terminée ;
         pour Bright Data, le lundi de la semaine
         de collecte. Un lot déjà enregistré
         n’est pas recréé.
       </p>
+
+      {kind === "editorial_monday" && (
+        <p className="rounded-lg border bg-gray-50 p-4 text-sm text-gray-600">
+          Prépare les rattachements et les propositions d’articles de la semaine terminée.
+          La rédaction démarre après validation dans la file du lundi.
+        </p>
+      )}
 
       {/* WEEKLY REVIEW HELP */}
 
@@ -721,7 +732,9 @@ export default function AutomationPanel() {
                   href={item.presentation_url}
                   className="inline-block text-ratecard-blue underline"
                 >
-                  Ouvrir le Monthly et sa présentation
+                  {selected.kind === "editorial_monday"
+                    ? "Ouvrir la file éditoriale du lundi"
+                    : "Ouvrir le Monthly et sa présentation"}
                 </Link>
               )}
 
