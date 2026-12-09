@@ -5,7 +5,7 @@ import {useEffect,useState} from "react";
 import {api} from "@/lib/api";
 
 type Entry = {dossier_id:string;dossier_title:string;title:string;status:string;proposal_id?:string;
-  excerpt?:string;author_name?:string;review_id?:string;week?:string};
+  excerpt?:string;author_name?:string;review_id?:string;week?:string;proposed_at?:string|null;written_at?:string|null};
 type Board = {articles:Entry[];weekly_suggestions:Entry[]};
 
 const tabs = [
@@ -14,6 +14,16 @@ const tabs = [
   {id:"drafts",label:"À relire",statuses:["DRAFT"]},
   {id:"written",label:"Écrits",statuses:["VALIDATED","PRODUCED"]},
 ];
+
+const parisDate = new Intl.DateTimeFormat("fr-FR", {
+  day:"numeric",month:"short",year:"numeric",timeZone:"Europe/Paris",
+});
+
+function displayDate(value?:string|null) {
+  if(!value)return null;
+  const parsed=new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parisDate.format(parsed);
+}
 
 function destination(item:Entry) {
   if(item.status==="PENDING"&&!item.review_id)
@@ -59,8 +69,18 @@ export default function Page(){
     {visible.map(item=><article key={item.proposal_id??`${item.week}:${item.dossier_id}`} className="space-y-1 rounded-xl border bg-white p-4">
       <Link href={destination(item)} className="font-semibold underline">{item.title}</Link>
       {item.excerpt&&<p className="text-sm">{item.excerpt}</p>}
-      <p className="text-sm text-slate-600">{[item.dossier_title,item.author_name,item.week,
+      <p className="text-sm text-slate-600">{[item.dossier_title,item.author_name,
         item.status==="RETAINED"?"À rédiger":""].filter(Boolean).join(" · ")}</p>
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
+        <div className="flex gap-1">
+          <dt className="font-medium">Apparu le</dt>
+          <dd>{displayDate(item.proposed_at) ?? (item.week ? `Revue du ${displayDate(item.week) ?? item.week}` : "Date indisponible")}</dd>
+        </div>
+        <div className="flex gap-1">
+          <dt className="font-medium">{item.status==="DRAFT"&&item.written_at?"Dernière validation":"Écrit le"}</dt>
+          <dd>{displayDate(item.written_at) ?? ((item.status==="VALIDATED"||item.status==="PRODUCED")?"Date indisponible":"—")}</dd>
+        </div>
+      </dl>
     </article>)}
   </main>;
 }
