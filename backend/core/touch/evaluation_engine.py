@@ -1,5 +1,7 @@
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from typing import (
     Optional,
@@ -31,6 +33,14 @@ from utils.llm import (
 DEFAULT_TOUCH_EVALUATION_BATCH_SIZE = 6
 
 DEFAULT_TOUCH_EVALUATION_ATTEMPTS = 2
+
+# Shared across requests in this process, so concurrent searches do not each
+# create their own four provider calls. No additional inference retries.
+TOUCH_EVALUATION_MAX_WORKERS = 4
+_EVALUATION_POOL = ThreadPoolExecutor(
+    max_workers=TOUCH_EVALUATION_MAX_WORKERS,
+    thread_name_prefix="touch-evaluation",
+)
 
 
 # ============================================================
@@ -744,50 +754,30 @@ def evaluate_touch_candidates(
 
     errors: list[str] = []
 
-    for batch_index, candidate_batch in (
-        enumerate(
-            candidate_batches,
-            start=1,
+    # Copy context per submission (a Context cannot run concurrently), retaining
+    # request-scoped logging while keeping all validation inside the batch call.
+    pending = [
+        _EVALUATION_POOL.submit(
+            copy_context().run,
+            _evaluate_candidate_batch,
+            brief=brief,
+            interpretation=interpretation,
+            candidates=candidate_batch,
+            model=model,
+            editorial_study=editorial_study,
+            max_attempts=DEFAULT_TOUCH_EVALUATION_ATTEMPTS,
         )
-    ):
-
+        for candidate_batch in candidate_batches
+    ]
+    # Collect in input order for stable error numbering and tie ordering,
+    # regardless of which provider response returns first.
+    for batch_index, future in enumerate(pending, start=1):
         try:
-
-            batch_evaluation = (
-                _evaluate_candidate_batch(
-
-                    brief=brief,
-
-                    interpretation=(
-                        interpretation
-                    ),
-
-                    candidates=(
-                        candidate_batch
-                    ),
-
-                    model=model,
-
-                    editorial_study=editorial_study,
-                    max_attempts=(
-                        DEFAULT_TOUCH_EVALUATION_ATTEMPTS
-                    ),
-
-                )
-            )
-
-            all_decisions.extend(
-                batch_evaluation.decisions
-            )
-
+            all_decisions.extend(future.result().decisions)
         except Exception as exc:
-
             errors.append(
-
                 "Échec de l’évaluation Touch "
-                f"du lot {batch_index}: "
-                f"{str(exc)[:1000]}"
-
+                f"du lot {batch_index}: {str(exc)[:1000]}"
             )
 
     evaluation = (
