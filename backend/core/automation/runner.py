@@ -53,15 +53,22 @@ def schedule_due(at=None):
         # Only a short grace window on first deployment; no surprise historical mass generation.
         activation = {'activated_at': (at - timedelta(minutes=15)).isoformat(), 'cursors': {}}
         store.write('schedule.json', activation, create=True)
-    editorial_monday.schedule(at, activation)
     for kind in calendar.KINDS:
-        default_enabled = 'false' if kind == 'weekly_review' else 'true'
+        default_enabled = 'false' if kind in {'weekly_review', editorial_monday.KIND} else 'true'
         if os.getenv('AUTOMATION_' + kind.upper() + '_ENABLED', default_enabled).lower() != 'true':
             continue
-        cursor = datetime.fromisoformat(activation['cursors'].get(kind) or activation['activated_at'])
+        previous_cursor = activation['cursors'].get(kind)
+        if kind == editorial_monday.KIND and not previous_cursor:
+            cursor = at - timedelta(minutes=15)
+        else:
+            cursor = datetime.fromisoformat(previous_cursor or activation['activated_at'])
         if at < cursor:
             continue
-        slots = list(calendar.slots_between(kind, cursor, at))
+        if kind == editorial_monday.KIND:
+            period, scheduled = calendar.latest_due(kind, at)
+            slots = [(period, scheduled)] if cursor < scheduled <= at else []
+        else:
+            slots = list(calendar.slots_between(kind, cursor, at))
         if kind in {'web', 'brightdata'} and len(slots) > 1:
             # These providers collect current feeds, not historical snapshots.
             # Do not pay for repeated identical collections after downtime.
