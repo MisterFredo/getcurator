@@ -81,7 +81,7 @@ def _events(raw, sources, start, end, *, generated=False):
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("La liste d’événements doit contenir au plus 40 éléments.")
     by_id = {source["id"]: source for source in sources}
-    seen_ids, seen_keys, events = set(), set(), []
+    seen_ids, by_key = set(), {}
     for item in raw:
         id = _text(item["id"], "Identifiant", 64)
         actor = _text(item["actor"], "Acteur", 150)
@@ -117,15 +117,22 @@ def _events(raw, sources, start, end, *, generated=False):
         when = value or reported
         late = when < start
         plot_date = reported if late else when
-        key = (actor.casefold(), scope.casefold(), when, status)
-        if id in seen_ids or key in seen_keys:
-            raise ValueError("Événements en doublon. Regroupe leurs sources avant de valider.")
+        normalized = tuple(" ".join(field.casefold().split()) for field in (actor, scope, label))
+        key = (*normalized, value, status)
+        if id in seen_ids:
+            raise ValueError("Un identifiant d’événement est présent plusieurs fois. Recharge l’édition.")
         seen_ids.add(id)
-        seen_keys.add(key)
-        events.append({"id": id, "actor": actor, "scope": scope, "label": label, "status": status,
-                       "event_date": value, "reported_at": reported, "plot_date": plot_date,
-                       "late": late, "source_ids": list(dict.fromkeys(ids))})
-    return sorted(events, key=lambda event: (event["plot_date"], event["actor"].casefold(), event["id"]))
+        previous = by_key.get(key)
+        if previous:
+            previous["source_ids"] = list(dict.fromkeys([*previous["source_ids"], *ids]))
+            previous["reported_at"] = min(previous["reported_at"], reported)
+            if value is None or late:
+                previous["plot_date"] = previous["reported_at"]
+        else:
+            by_key[key] = {"id": id, "actor": actor, "scope": scope, "label": label, "status": status,
+                           "event_date": value, "reported_at": reported, "plot_date": plot_date,
+                           "late": late, "source_ids": list(dict.fromkeys(ids))}
+    return sorted(by_key.values(), key=lambda event: (event["plot_date"], event["actor"].casefold(), event["id"]))
 
 
 def _closing(baseline, events):
