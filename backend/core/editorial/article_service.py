@@ -364,7 +364,13 @@ def board():
     stored = _rows(f"""SELECT P.ID_DOSSIER AS dossier_id,D.TITLE AS dossier_title,
         P.ID_PROPOSAL AS proposal_id,COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.title'),P.TITLE) AS title,
         COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.status'),P.STATUS) AS status,
+        FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ',P.CREATED_AT,'UTC') AS proposed_at,
         CAST(P.UPDATED_AT AS STRING) AS updated_at,
+        COALESCE(
+          JSON_VALUE(P.ARTICLE_STATE,'$.validated_at'),
+          (SELECT MAX(JSON_VALUE(V,'$.validated_at'))
+           FROM UNNEST(JSON_QUERY_ARRAY(P.ARTICLE_STATE,'$.previous_versions')) V)
+        ) AS written_at,
         JSON_VALUE(P.ARTICLE_STATE,'$.referent.name') AS author_name,
         COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.excerpt'), SUBSTR(NULLIF(P.ANGLE,''),1,220)) AS excerpt
         FROM `{proposals.TABLE}` P JOIN `{dossiers.TABLE}` D USING (ID_DOSSIER)
@@ -376,9 +382,18 @@ def board():
         FROM `{queue_table}` WHERE JSON_VALUE(STATE,'$.status')='COMPLETED'
         ORDER BY WEEK_END DESC""", {})
     queued = []
+    origins = {}
     for row in weeks:
         for item in (json.loads(row["articles"] or "null") or {}).values():
+            origin = {"week": row["week"], "proposed_at": item.get("proposed_at")}
+            if item.get("proposal_id"):
+                origins.setdefault(item["proposal_id"], origin)
             if item["status"] in {"PENDING", "DEFERRED"}:
-                queued.append({key: item[key] for key in ("dossier_id", "dossier_title", "title", "status")} |
-                              {"week": row["week"], "review_id": row["review_id"], "excerpt": item.get("angle", "")[:220]})
-    return {"articles": stored, "weekly_suggestions": queued}
+                queued.append({
+                    **{key: item[key] for key in ("dossier_id", "dossier_title", "title", "status")},
+                    **origin, "review_id": row["review_id"], "excerpt": item.get("angle", "")[:220],
+                })
+    return {
+        "articles": [{**item, **origins.get(item["proposal_id"], {})} for item in stored],
+        "weekly_suggestions": queued,
+    }
