@@ -185,6 +185,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   );
 
   const validated = article.status === "VALIDATED";
+  const hasPreviousPost = article.previous_versions?.some(version=>version.linkedin_post) ?? false;
   async function regenerate(revision: number) {
     if (pending.current) return;
     if (validated && !window.confirm(
@@ -224,6 +225,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
       <button type="button" className={button} aria-pressed={preview} onClick={()=>setPreview(value=>!value)}>
         {preview?"Revenir au texte":"Aperçu mis en page"}
       </button>
+      <a href="#article-linkedin" className="ml-3 text-sm text-ratecard-blue underline">Accéder au post LinkedIn</a>
       {preview ? <div className="space-y-4 rounded-lg border p-5">
         <h3 className="text-2xl font-semibold">{title}</h3>
         <SummaryPreview summary={summary}/>
@@ -279,7 +281,6 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
           </details>
         ))}
       </details>}
-      {validated&&<LinkedInPost url={`${url}/linkedin`} initialPost={article.linkedin_post}/>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => void regenerate(article.revision)}>
           {regenerating ? "Génération en cours…" : "Générer une nouvelle version"}
@@ -290,6 +291,19 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
         <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
           onClick={() => save(true)}>Valider l’article</button>
         </>}
+      </div>
+      <div id="article-linkedin" className="scroll-mt-4">
+        {validated ? (
+          <LinkedInPost key={article.revision} url={`${url}/linkedin`} initialPost={article.linkedin_post}/>
+        ) : (
+          <section className="space-y-2 rounded-xl border p-4">
+            <h3 className="text-lg font-semibold">Post LinkedIn</h3>
+            <p className="text-sm text-slate-600">Valide cette version de l’article pour préparer son post LinkedIn.</p>
+            {hasPreviousPost&&<p className="text-sm text-slate-600">
+              Le post de la version précédente reste consultable dans <strong>Versions précédentes</strong>.
+            </p>}
+          </section>
+        )}
       </div>
     </div>
   );
