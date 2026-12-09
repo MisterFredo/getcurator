@@ -557,3 +557,52 @@ def generate_linkedin_post(dossier_id: UUID, proposal_id: UUID):
 @router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/linkedin")
 def save_linkedin_post(dossier_id: UUID, proposal_id: UUID, payload: LinkedInPostSaveInput):
     return dossier_action(linkedin_post_service.save, str(dossier_id), str(proposal_id), payload.model_dump())
+
+
+from core.editorial import timeframe_service
+
+
+class TimeFramePeriodInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: CalendarDate
+    end: CalendarDate
+
+
+class TimeFrameEventInput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: UUID
+    actor: str = Field(min_length=1, max_length=150)
+    scope: str = Field(default="", max_length=180)
+    label: str = Field(min_length=1, max_length=220)
+    status: Literal["ANNOUNCED", "TESTING", "ACTIVE", "RESTRICTED", "REFUSED", "WITHDRAWN", "UNCONFIRMED"]
+    event_date: CalendarDate | None = None
+    source_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class TimeFrameSaveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    events: list[TimeFrameEventInput] = Field(max_length=40)
+    validate: bool = False
+
+
+@router.get("/dossiers/{dossier_id}/timeframes")
+def list_timeframes(dossier_id: UUID):
+    return {"editions": dossier_action(timeframe_service.editions, str(dossier_id))}
+
+
+@router.post("/dossiers/{dossier_id}/timeframes")
+def create_timeframe(dossier_id: UUID, payload: TimeFramePeriodInput):
+    return dossier_action(timeframe_service.generate, str(dossier_id),
+                          payload.start.isoformat(), payload.end.isoformat())
+
+
+@router.get("/dossiers/{dossier_id}/timeframes/{edition_id}")
+def read_timeframe(dossier_id: UUID, edition_id: UUID):
+    return dossier_action(timeframe_service.read, str(dossier_id), str(edition_id))
+
+
+@router.post("/dossiers/{dossier_id}/timeframes/{edition_id}")
+def save_timeframe(dossier_id: UUID, edition_id: UUID, payload: TimeFrameSaveInput):
+    return dossier_action(timeframe_service.save, str(dossier_id), str(edition_id), payload.revision,
+                          [item.model_dump(mode="json") for item in payload.events], payload.validate)
