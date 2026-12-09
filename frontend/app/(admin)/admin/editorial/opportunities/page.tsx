@@ -215,6 +215,7 @@ export default function WeeklyReviewPage() {
   const windowStart = target && availableFrom ? (shift(target,-27)>availableFrom ? shift(target,-27):availableFrom) : "";
   return <div className="space-y-5 text-slate-900">
     <Link href="/admin/editorial" className="text-sm text-ratecard-blue underline">← Retour à Editorial</Link>
+    <Link href="/admin/editorial/opportunities/monday" className="text-sm text-ratecard-blue underline">Ouvrir la file du lundi</Link>
     <Link href="/admin/editorial/dossiers" className="text-sm text-ratecard-blue underline">Ouvrir les dossiers permanents</Link>
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Opportunités d’analyse</h1><p className="text-sm text-slate-500">Dossiers détectés sur quatre semaines glissantes</p></div><button className={button} disabled={busy} onClick={()=>void act(async()=>{const items=await loadHistory(); if(items[0]) display(await api.get(`${path}/${encodeURIComponent(items[0].id)}`));})}>Actualiser</button></header>
     {notice==="Opportunité rattachée."&&retainedDossier&&<Link className="text-sm text-ratecard-blue underline"
