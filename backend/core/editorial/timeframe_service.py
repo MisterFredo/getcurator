@@ -15,10 +15,12 @@ STATUSES = ("ANNOUNCED", "TESTING", "ACTIVE", "RESTRICTED", "REFUSED", "WITHDRAW
 
 
 def editions(dossier_id):
-    return _rows(f"""SELECT ID_EDITION AS id,CAST(PERIOD_START AS STRING) AS start,
-        CAST(PERIOD_END AS STRING) AS end,JSON_VALUE(STATE,'$.status') AS status
+    rows = _rows(f"""SELECT ID_EDITION AS id,CAST(PERIOD_START AS STRING) AS period_start,
+        CAST(PERIOD_END AS STRING) AS period_end,JSON_VALUE(STATE,'$.status') AS status
         FROM `{TABLE}` WHERE ID_DOSSIER=@d
         ORDER BY PERIOD_END DESC,PERIOD_START DESC,ID_EDITION""", {"d": dossier_id})
+    return [{"id": row["id"], "start": row["period_start"], "end": row["period_end"],
+             "status": row["status"]} for row in rows]
 
 
 def read(dossier_id, edition_id):
@@ -30,7 +32,7 @@ def read(dossier_id, edition_id):
 
 
 def _baseline(dossier_id, start):
-    rows = _rows(f"""SELECT ID_EDITION AS id,CAST(PERIOD_END AS STRING) AS end,
+    rows = _rows(f"""SELECT ID_EDITION AS id,CAST(PERIOD_END AS STRING) AS period_end,
         TO_JSON_STRING(JSON_QUERY(STATE,'$.closing')) AS closing
         FROM `{TABLE}`
         WHERE ID_DOSSIER=@d AND PERIOD_END<DATE(@start)
@@ -40,7 +42,7 @@ def _baseline(dossier_id, start):
     if not rows:
         return None
     row = rows[0]
-    return {"id": row["id"], "end": row["end"], "closing": json.loads(row["closing"] or "[]")}
+    return {"id": row["id"], "end": row["period_end"], "closing": json.loads(row["closing"] or "[]")}
 
 
 def _sources(dossier_id, start, end):
