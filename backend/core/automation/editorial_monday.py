@@ -1,34 +1,8 @@
 """Schedule the Editorial queue through the existing durable runner."""
 
-import os
-from datetime import date, datetime, time, timedelta
-
-from core.automation import calendar, store
+from datetime import date, timedelta
 
 KIND = "editorial_monday"
-
-
-def latest_due(at):
-    local = at.astimezone(calendar.PARIS)
-    monday = local.date() - timedelta(days=local.weekday())
-    scheduled = datetime.combine(monday, time(7), calendar.PARIS)
-    if local < scheduled:
-        scheduled -= timedelta(days=7)
-    return (scheduled.date() - timedelta(days=7)).isoformat(), scheduled
-
-
-def schedule(at, activation):
-    if os.getenv("AUTOMATION_EDITORIAL_MONDAY_ENABLED", "false").lower() != "true":
-        return
-    cursors = activation["cursors"]
-    cursor = datetime.fromisoformat(cursors[KIND]) if KIND in cursors else at - timedelta(minutes=15)
-    if at < cursor:
-        return
-    period, scheduled = latest_due(at)
-    if cursor < scheduled <= at:
-        store.create(KIND, period, origin="cron")
-    cursors[KIND] = at.isoformat()
-    store.write("schedule.json", activation)
 
 
 def turn(job, item):
