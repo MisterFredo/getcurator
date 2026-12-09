@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from core.automation.store import Busy, Lease
@@ -231,7 +232,10 @@ def run(week, *, max_steps=None):
                                                    "new_content_count": len(additions), "opportunity_count": len(routes)}
                         article = _propose(dossier, additions, routes, prior.get(id, []))
                         if article:
-                            state["articles"][id] = {**article, "dossier_id": id, "dossier_title": dossier["title"]}
+                            state["articles"][id] = {
+                                **article, "dossier_id": id, "dossier_title": dossier["title"],
+                                "proposed_at": datetime.now(timezone.utc).isoformat(),
+                            }
                     state["processed"].append(id)
                     _save(state, lease)
                     steps += 1
