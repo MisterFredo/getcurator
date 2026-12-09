@@ -2,6 +2,7 @@
 
 import {useEffect, useRef, useState} from "react";
 import {api} from "@/lib/api";
+import LinkedInPost, {type Post} from "./LinkedInPost";
 
 type Proposal = {
   id: string;
@@ -22,6 +23,7 @@ type Article = {
   body: string;
   sources: Source[];
   summary?: string[]|null;
+  linkedin_post?: Post|null;
   referent?: {name?: string|null; organization?: string|null}|null;
   previous_versions?: PreviousVersion[];
 };
@@ -251,6 +253,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
           </details>
         ))}
       </details>}
+      {validated&&<LinkedInPost url={`${url}/linkedin`} initialPost={article.linkedin_post}/>}
       {!validated && <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => void regenerate(article.revision)}>
           {regenerating ? "Génération en cours…" : "Générer une nouvelle version"}
