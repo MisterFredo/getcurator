@@ -451,6 +451,7 @@ class ArticleSaveInput(BaseModel):
     revision: int = Field(ge=1)
     title: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=30000)
+    summary: list[str] | None = Field(default=None, min_length=2, max_length=2)
     validate: bool = False
 
 
@@ -508,10 +509,22 @@ def prepare_monday_queue(review_id: UUID, background_tasks: BackgroundTasks):
 
 
 @router.post("/weekly-reviews/{review_id}/monday/{kind}/{item_id}")
-def decide_monday_item(review_id: UUID, kind: Literal["route", "article"], item_id: UUID, payload: MondayDecisionInput):
+def decide_monday_item(review_id: UUID, kind: Literal["route", "article"], item_id: UUID, payload: MondayDecisionInput,
+                       background_tasks: BackgroundTasks):
     destination = {
         "dossier_id": str(payload.dossier_id) if payload.dossier_id else None,
         "new_dossier": payload.new_dossier.model_dump() if payload.new_dossier else None,
     } if payload.dossier_id or payload.new_dossier else None
-    return dossier_action(monday_queue.decide, str(review_id), kind, str(item_id), payload.status, destination,
-                          [str(id) for id in payload.opportunity_ids] if payload.opportunity_ids is not None else None)
+    state = dossier_action(
+        monday_queue.decide, str(review_id), kind, str(item_id), payload.status, destination,
+        [str(id) for id in payload.opportunity_ids] if payload.opportunity_ids is not None else None,
+    )
+    if kind == "article" and payload.status == "ACCEPTED":
+        background_tasks.add_task(monday_queue.produce_article, state["week"], str(item_id))
+    return state
+
+
+@router.get("/articles")
+def list_editorial_articles():
+    return dossier_action(article_service.board)
+
