@@ -5,7 +5,7 @@ import {useEffect,useState} from "react";
 import {api} from "@/lib/api";
 
 type Entry = {dossier_id:string;dossier_title:string;title:string;status:string;proposal_id?:string;
-  author_name?:string;review_id?:string;week?:string};
+  excerpt?:string;author_name?:string;review_id?:string;week?:string};
 type Board = {articles:Entry[];weekly_suggestions:Entry[]};
 
 const tabs = [
@@ -38,7 +38,7 @@ export default function Page(){
 
   const entries=[...(board?.weekly_suggestions??[]),...(board?.articles??[])];
   const visible=entries.filter(item=>tabs.find(group=>group.id===tab)?.statuses.includes(item.status)
-    && `${item.title} ${item.dossier_title} ${item.author_name??""}`.toLocaleLowerCase("fr")
+    && `${item.title} ${item.dossier_title} ${item.author_name??""} ${item.excerpt??""}`.toLocaleLowerCase("fr")
       .includes(search.trim().toLocaleLowerCase("fr")));
 
   return <main className="space-y-4">
@@ -58,6 +58,7 @@ export default function Page(){
     {board&&visible.length===0&&<p>Aucun article dans cette vue.</p>}
     {visible.map(item=><article key={item.proposal_id??`${item.week}:${item.dossier_id}`} className="space-y-1 rounded-xl border bg-white p-4">
       <Link href={destination(item)} className="font-semibold underline">{item.title}</Link>
+      {item.excerpt&&<p className="text-sm">{item.excerpt}</p>}
       <p className="text-sm text-slate-600">{[item.dossier_title,item.author_name,item.week,
         item.status==="RETAINED"?"À rédiger":""].filter(Boolean).join(" · ")}</p>
     </article>)}
