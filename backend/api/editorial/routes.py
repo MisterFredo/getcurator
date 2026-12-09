@@ -458,6 +458,7 @@ class ArticleSaveInput(BaseModel):
     revision: int = Field(ge=1)
     title: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=30000)
+    excerpt: str | None = Field(default=None, min_length=1, max_length=220)
     summary: list[str] | None = Field(default=None, min_length=2, max_length=2)
     validate: bool = False
 
