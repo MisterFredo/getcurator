@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from core.automation import calendar, store
+from core.automation import calendar, editorial_monday, store
 
 log = logging.getLogger(__name__)
 ITEM_TERMINAL = {'DONE', 'SKIPPED', 'BLOCKED'}
@@ -35,7 +35,12 @@ def initialize(job):
     elif job['kind'] == 'weekly_review':
         job['items'] = [{'id': 'weekly_review', 'name': 'Opportunités d’analyse',
                          'status': 'PENDING', 'attempts': 0}]
-    job['preflight'] = {day: {'status': 'PENDING'} for day in preflight_days(job['kind'], job['period'])}
+    elif job['kind'] == editorial_monday.KIND:
+        job['items'] = [{'id': editorial_monday.KIND, 'name': 'File éditoriale du lundi',
+                         'status': 'PENDING', 'attempts': 0}]
+    job['preflight'] = {} if job['kind'] == editorial_monday.KIND else {
+        day: {'status': 'PENDING'} for day in preflight_days(job['kind'], job['period'])
+    }
     job['initialized'] = True
 
 
@@ -48,6 +53,7 @@ def schedule_due(at=None):
         # Only a short grace window on first deployment; no surprise historical mass generation.
         activation = {'activated_at': (at - timedelta(minutes=15)).isoformat(), 'cursors': {}}
         store.write('schedule.json', activation, create=True)
+    editorial_monday.schedule(at, activation)
     for kind in calendar.KINDS:
         default_enabled = 'false' if kind == 'weekly_review' else 'true'
         if os.getenv('AUTOMATION_' + kind.upper() + '_ENABLED', default_enabled).lower() != 'true':
@@ -151,6 +157,7 @@ def turn(job, lease):
             elif job['kind'] == 'digests': adapters.digest(job, item, persist)
             elif job['kind'] == 'monthly': adapters.monthly(job, item, persist)
             elif job['kind'] == 'weekly_review': adapters.weekly_review(job, item, persist)
+            elif job['kind'] == editorial_monday.KIND: editorial_monday.turn(job, item)
             item.pop('error', None)
             item['attempts'] = 0
             _next(item, 10)
