@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261203-page-duration-v18"
+NUMERIC_VALIDATOR_REVISION = "20261209-launch-sequence-v19"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -228,6 +228,20 @@ def small_cardinals_in_quote(quote):
                 and re.match(r"\s+at\b", text[match.end():])):
             continue
 
+        # A channel selected for an initial launch before broader distribution
+        # describes sequencing, not measured rank or a count of one channel.
+        # Require both the route-to-market construction and its explicit later
+        # phase. Keep "ranked first", "first market" and ambiguous uses checked.
+        if (word == "first"
+                and re.search(r"\bas\s+(?:the\s+)?$", text[:match.start()])
+                and re.match(
+                    r"\s+(?:(?:sales|distribution|retail|launch)\s+)?channel\b"
+                    r"[^.!?;\n]{0,160}\bbefore\s+(?:a\s+)?"
+                    r"(?:(?:wider|broader)[ -](?:general[ -])?|general[ -])"
+                    r"(?:trade|distribution|retail|rollout|expansion)\b",
+                    text[match.end():])):
+            continue
+
         # References to previously mentioned items, not numerical observations.
         if word == "deux" and re.search(
             r"\b(?:tous|toutes)(?:\s+les)?\s*$",
@@ -422,6 +436,8 @@ def chart_value_in_quote(value, quote, unit):
 def validator_diagnostics():
     return {
         "revision": NUMERIC_VALIDATOR_REVISION,
+        "launch_sequence_probe": sorted(str(value) for value in numbers_in_quote(
+            "Quick commerce as the first channel before wider general trade expansion.")),
         "unit_count_probe": sorted(str(value) for value in numbers_in_quote("un marchand par panier")),
         "multiplier_probe": sorted(str(value) for value in numbers_in_quote("3x")),
         "compact_scale_probe": sorted(str(value) for value in numbers_in_quote("993M quarterly orders")),
