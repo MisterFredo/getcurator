@@ -13,7 +13,7 @@ type Route = {
 };
 type Article = {
   dossier_id:string;dossier_title:string;title:string;angle:string;why_now:string;
-  opportunity_ids:string[];content_ids:string[];status:string;
+  opportunity_ids:string[];content_ids:string[];status:string;proposal_id?:string;draft_status?:string;draft_error?:string;
   brief:{reader:string;thesis:string;implications:string};
 };
 type Queue = {
@@ -40,7 +40,12 @@ export default function Page(){
     let active=true;
     async function init(){
       const result:{reviews:Review[]}=await api.get("/editorial/weekly-reviews?limit=50&offset=0");
-      if(active){setReviews(result.reviews);setReview(result.reviews[0]?.id??"");}
+      if(active){
+        const requested=new URLSearchParams(window.location.search).get("review");
+        setReviews(requested&&!result.reviews.some(item=>item.id===requested)
+          ? [...result.reviews,{id:requested,end:"Revue sélectionnée"}] : result.reviews);
+        setReview(requested||result.reviews[0]?.id||"");
+      }
       const all:Dossier[]=[];
       for(let offset=0;active;offset+=100){
         const {dossiers}:{dossiers:Dossier[]}=await api.get(`/editorial/dossiers?limit=100&offset=${offset}`);
@@ -86,6 +91,7 @@ export default function Page(){
   return <main className="space-y-5">
     <Link href="/admin/editorial/opportunities" className="text-sm text-ratecard-blue underline">← Opportunités</Link>
     <h1 className="text-2xl font-semibold">File du lundi</h1>
+    <Link href="/admin/editorial/articles" className="text-ratecard-blue underline">Panneau de rédaction</Link>
     <label className="block">Revue de référence
       <select className={field} disabled={busy} value={review} onChange={event=>{
         setQueue(undefined);setError("");setReview(event.target.value);
@@ -174,6 +180,12 @@ function ArticleCard({item,routes,busy,onDecision}:{
       <dt className="font-medium">Thèse</dt><dd>{item.brief.thesis}</dd>
       <dt className="font-medium">Implications</dt><dd>{item.brief.implications}</dd>
     </dl>
+    {item.status==="ACCEPTED"&&item.proposal_id&&<div className="space-y-2">
+      {item.draft_error&&<p role="status" className="text-red-700">{item.draft_error}</p>}
+      <Link href={`${dossierLink(item.dossier_id)}?article=${encodeURIComponent(item.proposal_id)}`} className="underline">Ouvrir l’article</Link>
+      {item.draft_status!=="COMPLETED"&&<button className={`${button} ml-3`} disabled={busy}
+        onClick={()=>onDecision("ACCEPTED")}>Reprendre la rédaction</button>}
+    </div>}
     {item.status!=="ACCEPTED"&&<>
       {routed.length>0&&<fieldset disabled={busy}>
         <legend className="font-medium">Opportunités à exploiter</legend>
@@ -186,7 +198,7 @@ function ArticleCard({item,routes,busy,onDecision}:{
       {unconfirmed&&<p className="text-sm text-slate-600">Confirme le rattachement des opportunités cochées à ce dossier.</p>}
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={busy||unconfirmed}
-          onClick={()=>onDecision("ACCEPTED",{opportunity_ids:chosen})}>Retenir la proposition</button>
+          onClick={()=>onDecision("ACCEPTED",{opportunity_ids:chosen})}>Retenir et lancer la rédaction</button>
         {item.status!=="DEFERRED"&&<button className={button} disabled={busy} onClick={()=>onDecision("DEFERRED")}>Mettre de côté</button>}
         {item.status!=="DISMISSED"&&<button className={button} disabled={busy} onClick={()=>onDecision("DISMISSED")}>Écarter</button>}
       </div>
