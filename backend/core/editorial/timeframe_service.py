@@ -77,7 +77,7 @@ def _text(value, label, limit, required=True):
     return value.strip()
 
 
-def _events(raw, sources, start, end):
+def _events(raw, sources, start, end, *, generated=False):
     if not isinstance(raw, list) or len(raw) > 40:
         raise ValueError("La liste d’événements doit contenir au plus 40 éléments.")
     by_id = {source["id"]: source for source in sources}
@@ -96,12 +96,24 @@ def _events(raw, sources, start, end):
         dates = [by_id[ref]["published"] for ref in ids]
         reported = min(dates)
         value = item.get("event_date") or None
+        if isinstance(value, str):
+            value = value.strip() or None
+            if generated and value and value.casefold() == "null":
+                value = None
         if value is not None:
             try:
                 if date.fromisoformat(value).isoformat() != value or value > min(max(dates), end):
                     raise ValueError
             except (TypeError, ValueError) as exc:
-                raise ValueError("La date de l’événement doit être ISO et antérieure ou égale à une source citée.") from exc
+                if not generated:
+                    raise ValueError(
+                        f"{actor} : la date effective doit être au format AAAA-MM-JJ "
+                        f"et ne peut pas être postérieure à la source la plus récente ({max(dates)}). "
+                        "Laisse la date vide si elle reste incertaine."
+                    ) from exc
+                value = None
+                if status != "ANNOUNCED":
+                    status = "UNCONFIRMED"
         when = value or reported
         late = when < start
         plot_date = reported if late else when
@@ -157,10 +169,12 @@ def generate(dossier_id, start, end):
                 "Extract up to 30 distinct, evidenced changes for the dossier's actor-level timeline. "
                 "Consolidate press repeats; do not infer acceptance or refusal from silence. An announcement "
                 "is not a deployment. Include a short French label, use consistent actor and scope names "
-                "with the baseline, and use null event_date unless the effective date is explicitly evidenced. "
+                "with the baseline. Use a JSON null for event_date unless an exact past effective date "
+                "is evidenced by a cited source published on or after that date. For a future rollout, "
+                "record the announcement as ANNOUNCED; never use the projected rollout as the event date. "
                 "Report noteworthy newly documented earlier events as well, using their real effective dates. "
                 'Return {"events":[{"actor":"...","scope":"...","label":"...","status":"ANNOUNCED|TESTING|ACTIVE|'
-                'RESTRICTED|REFUSED|WITHDRAWN|UNCONFIRMED","event_date":"YYYY-MM-DD or null","source_ids":["..."]}]}.',
+                'RESTRICTED|REFUSED|WITHDRAWN|UNCONFIRMED","event_date":null,"source_ids":["..."]}]}.',
                 {"dossier": dossier, "start": start, "end": end, "baseline": baseline, "sources": sources},
                 "editorial_timeframe_events",
             )["events"]
@@ -169,7 +183,9 @@ def generate(dossier_id, start, end):
         if not isinstance(raw, list):
             raise ValueError("Le modèle n’a pas proposé de liste d’événements valide.")
         try:
-            events = _events([{**item, "id": str(uuid4())} for item in raw], sources, start, end)
+            events = _events(
+                [{**item, "id": str(uuid4())} for item in raw], sources, start, end, generated=True,
+            )
         except (KeyError, TypeError) as exc:
             raise ValueError("Le modèle a proposé un événement incomplet. Relance la préparation.") from exc
         state = {"id": edition_id, "start": start, "end": end, "status": "DRAFT", "revision": 1,
