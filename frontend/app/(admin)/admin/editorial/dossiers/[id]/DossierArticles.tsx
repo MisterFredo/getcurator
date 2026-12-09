@@ -16,7 +16,10 @@ type Proposal = {
 };
 type Brief = {reader: string; thesis: string; implications: string};
 type Source = {ref: string; title: string; url?: string | null; page?: number | null};
-type PreviousVersion = {revision: number; title: string; body: string; excerpt?: string|null; summary?: string[]|null};
+type PreviousVersion = {
+  revision: number; title: string; body: string; excerpt?: string|null; summary?: string[]|null;
+  status?: "DRAFT"|"VALIDATED"|null; linkedin_post?: Post|null;
+};
 type Article = {
   revision: number;
   status: "DRAFT" | "VALIDATED";
@@ -183,12 +186,15 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
 
   const validated = article.status === "VALIDATED";
   async function regenerate(revision: number) {
-    if (pending.current || validated) return;
+    if (pending.current) return;
+    if (validated && !window.confirm(
+      "La nouvelle version sera un brouillon à valider. La version écrite et son éventuel post LinkedIn resteront dans l’historique. Continuer ?"
+    )) return;
     if (dirty &&
       !window.confirm("Les modifications non enregistrées seront perdues. Générer une nouvelle version ?")) return;
     setRegenerating(true);
     try {
-      await submit(`${url}/regenerate`, {revision}, "Nouvelle version générée. Le brouillon précédent reste consultable.");
+      await submit(`${url}/regenerate`, {revision}, "Nouvelle version générée. La version précédente reste consultable.");
     } finally {
       setRegenerating(false);
     }
@@ -261,23 +267,30 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
         <summary className="cursor-pointer">Versions précédentes</summary>
         {[...article.previous_versions].reverse().map(version => (
           <details className="mt-2 rounded border p-3" key={version.revision}>
-            <summary className="cursor-pointer">Version {version.revision} · {version.title}</summary>
+            <summary className="cursor-pointer">Version {version.revision}{version.status==="VALIDATED"?" · Validée":""} · {version.title}</summary>
             <SummaryPreview summary={version.summary??[]}/>
             {version.excerpt&&<p className="text-sm text-slate-600">{version.excerpt}</p>}
             <ArticlePreview body={version.body}/>
+            {version.linkedin_post&&<details className="mt-3 border-t pt-2">
+              <summary className="cursor-pointer">Post LinkedIn de cette version{version.linkedin_post.status==="VALIDATED"?" · Validé":""}</summary>
+              <p className="whitespace-pre-wrap">{version.linkedin_post.text}</p>
+              {version.linkedin_post.article_url&&<p className="break-all">{version.linkedin_post.article_url}</p>}
+            </details>}
           </details>
         ))}
       </details>}
       {validated&&<LinkedInPost url={`${url}/linkedin`} initialPost={article.linkedin_post}/>}
-      {!validated && <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => void regenerate(article.revision)}>
           {regenerating ? "Génération en cours…" : "Générer une nouvelle version"}
         </button>
+        {!validated&&<>
         <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
           onClick={() => save(false)}>Enregistrer le brouillon</button>
         <button type="button" className={button} disabled={busy || !title.trim() || !body.trim()}
           onClick={() => save(true)}>Valider l’article</button>
-      </div>}
+        </>}
+      </div>
     </div>
   );
 }
