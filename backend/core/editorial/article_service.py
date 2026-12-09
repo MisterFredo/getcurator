@@ -294,14 +294,14 @@ def generate(dossier_id, proposal_id, brief):
 
 
 def regenerate(dossier_id, proposal_id, expected_revision):
-    """Replace the current draft with a fresh rendition and archive the saved version."""
+    """Generate a new draft and archive the previous version and its LinkedIn post."""
     with Lease("editorial-proposals/" + dossier_id) as lease:
         current = read(dossier_id, proposal_id)
         article = current["article"]
         if not article:
-            raise LookupError("Brouillon introuvable.")
-        if article["status"] != "DRAFT":
-            raise ValueError("Seul un brouillon peut être régénéré.")
+            raise LookupError("Article introuvable.")
+        if article["status"] not in {"DRAFT", "VALIDATED"}:
+            raise ValueError("L’article ne peut pas être régénéré dans cet état.")
         if article["revision"] != expected_revision:
             raise ValueError("L’article a changé. Recharge-le avant de poursuivre.")
         author, profile = _author_context(dossier_id)
@@ -309,7 +309,10 @@ def regenerate(dossier_id, proposal_id, expected_revision):
         title, excerpt, summary, body = _generate_text(
             current["proposal"], validate_brief(article["brief"]), article["sources"], profile, target,
         )
-        previous = {key: article.get(key) for key in ("revision", "title", "excerpt", "summary", "body", "referent")}
+        previous = {key: article.get(key) for key in (
+            "revision", "title", "excerpt", "summary", "body", "referent",
+            "status", "validated_at", "linkedin_post",
+        )}
         regenerated = {
             **article,
             "title": title,
@@ -320,6 +323,9 @@ def regenerate(dossier_id, proposal_id, expected_revision):
             "target_words": target,
             "body": body,
             "revision": expected_revision + 1,
+            "status": "DRAFT",
+            "validated_at": None,
+            "linkedin_post": None,
             "previous_versions": [*article.get("previous_versions", []), previous],
         }
         lease.check()
