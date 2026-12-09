@@ -54,7 +54,7 @@ def schedule_due(at=None):
         activation = {'activated_at': (at - timedelta(minutes=15)).isoformat(), 'cursors': {}}
         store.write('schedule.json', activation, create=True)
     for kind in calendar.KINDS:
-        default_enabled = 'false' if kind in {'weekly_review', editorial_monday.KIND} else 'true'
+        default_enabled = 'false' if kind == 'weekly_review' else 'true'
         if os.getenv('AUTOMATION_' + kind.upper() + '_ENABLED', default_enabled).lower() != 'true':
             continue
         previous_cursor = activation['cursors'].get(kind)
