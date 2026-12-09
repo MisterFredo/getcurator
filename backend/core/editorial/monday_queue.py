@@ -168,7 +168,7 @@ def _propose(dossier, additions, routes, prior):
             "opportunity_ids": opportunity_ids, "status": "PENDING"}
 
 
-def run(week):
+def run(week, *, max_steps=None):
     try:
         with Lease(_key(week)) as lease:
             state = read(week)
@@ -193,6 +193,7 @@ def run(week):
                     elif decision == "PENDING":
                         pending.append({**snapshot, "id": id})
                 targets = {d["id"]: d for d in masters}
+                steps = 0
                 for offset in range(0, len(pending), 12):
                     batch = pending[offset:offset+12]
                     suggestions = _route_batch([{k: v for k, v in t.items() if k != "content_ids"} for t in batch], masters)
@@ -205,6 +206,9 @@ def run(week):
                             "reason": row["reason"], "status": "PENDING",
                         }
                     _save(state, lease)
+                    steps += 1
+                    if max_steps is not None and steps >= max_steps:
+                        return
                 _save(state, lease)
                 history = _rows(f"""SELECT TO_JSON_STRING(STATE) AS state FROM `{TABLE}`
                     WHERE WEEK_END<DATE(@week) AND JSON_VALUE(STATE,'$.status')='COMPLETED'
@@ -230,6 +234,9 @@ def run(week):
                             state["articles"][id] = {**article, "dossier_id": id, "dossier_title": dossier["title"]}
                     state["processed"].append(id)
                     _save(state, lease)
+                    steps += 1
+                    if max_steps is not None and steps >= max_steps:
+                        return
                 state["status"] = "COMPLETED"
                 _save(state, lease)
             except Exception:
