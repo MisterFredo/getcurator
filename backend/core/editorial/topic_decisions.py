@@ -1,7 +1,7 @@
 from core.editorial.repository import PREFIX, _rows
 
 TABLE = f"{PREFIX}_TOPIC_DECISION"
-STATUSES = {"PENDING", "RETAINED", "DISMISSED"}
+STATUSES = {"PENDING", "RETAINED", "DEFERRED", "DISMISSED"}
 
 
 def decisions(topic_ids):
