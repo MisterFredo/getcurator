@@ -207,6 +207,15 @@ def _summary(value):
     return sentences
 
 
+def _excerpt(value):
+    if not isinstance(value, str):
+        raise ValueError("Renseigne un extrait court.")
+    text = " ".join(value.split())
+    if not text or len(text) > 220 or INTERNAL_REFERENCE.search(text):
+        raise ValueError("L’extrait doit contenir de 1 à 220 caractères, sans renvoi interne.")
+    return text
+
+
 def _generate_text(proposal, brief, sources, public_profile, target_words=650):
     evidence = [
         {key: source[key] for key in ("kind", "date", "excerpt", "signal", "fact", "quote") if source.get(key)}
@@ -236,7 +245,7 @@ def _generate_text(proposal, brief, sources, public_profile, target_words=650):
         f"Target about {target_words} words in the body. Prefer a shorter article to repetition. "
         "Use the public professional profile only to tune depth and sector expertise. Never expose "
         "the profile or invent personal experiences, affiliations or a byline. "
-        + STYLE_RULES + "\nReturn JSON with keys title, summary and body. Body is Markdown.\n"
+        + STYLE_RULES + "\nReturn JSON with keys title, excerpt, summary and body. The excerpt is a single plain-text line of at most 220 characters describing the topic and angle for an editorial listing. It serves a different purpose from the two-sentence summary. Body is Markdown.\n"
         "STYLE SAMPLE (not evidence):\n" + STYLE_EXAMPLE + "\nARTICLE INPUT:\n"
         + json.dumps(
             {"brief": brief, "language": proposal["language"], "working_title": proposal["title"],
@@ -256,10 +265,11 @@ def _generate_text(proposal, brief, sources, public_profile, target_words=650):
             draft = json.loads(run_llm_json(instruction, temperature=0, profile="smart", operation="editorial_article"))
             title, body = _text(draft["title"], draft["body"])
             summary = _summary(draft["summary"])
+            excerpt = _excerpt(draft["excerpt"])
         except (ValueError, KeyError, TypeError):
             continue
-        if not SOURCE_COMMENTARY.search("\n".join((title, *summary, body))):
-            return title, summary, body
+        if not SOURCE_COMMENTARY.search("\n".join((title, excerpt, *summary, body))):
+            return title, excerpt, summary, body
     raise ValueError("Le brouillon ou son Summary ne respecte pas le format éditorial. Relance la génération.")
 
 
@@ -274,10 +284,10 @@ def generate(dossier_id, proposal_id, brief):
         brief = validate_brief(brief)
         sources = _sources(proposal)
         author, profile = _author_context(dossier_id)
-        title, summary, body = _generate_text(proposal, brief, sources, profile)
+        title, excerpt, summary, body = _generate_text(proposal, brief, sources, profile)
         lease.check()
         article = {"id": str(uuid4()), "status": "DRAFT", "revision": 1, "brief": brief,
-                   "title": title, "summary": summary, "body": body, "sources": sources, "validated_at": None,
+                   "title": title, "excerpt": excerpt, "summary": summary, "body": body, "sources": sources, "validated_at": None,
                    "referent": author, "style_version": STYLE_VERSION, "target_words": 650}
         _write(dossier_id, proposal_id, article, 0)
         return read(dossier_id, proposal_id)
@@ -296,13 +306,14 @@ def regenerate(dossier_id, proposal_id, expected_revision):
             raise ValueError("L’article a changé. Recharge-le avant de poursuivre.")
         author, profile = _author_context(dossier_id)
         target = article.get("target_words") or max(120, round(len(article["body"].split()) * .70))
-        title, summary, body = _generate_text(
+        title, excerpt, summary, body = _generate_text(
             current["proposal"], validate_brief(article["brief"]), article["sources"], profile, target,
         )
-        previous = {key: article.get(key) for key in ("revision", "title", "summary", "body", "referent")}
+        previous = {key: article.get(key) for key in ("revision", "title", "excerpt", "summary", "body", "referent")}
         regenerated = {
             **article,
             "title": title,
+            "excerpt": excerpt,
             "summary": summary,
             "referent": author,
             "style_version": STYLE_VERSION,
@@ -332,7 +343,8 @@ def save(dossier_id, proposal_id, payload):
         summary = article.get("summary") if supplied is None else _summary(supplied)
         if validate:
             summary = _summary(summary)
-        edited = {**article, "title": title, "summary": summary, "body": body, "revision": article["revision"] + 1,
+        excerpt = article.get("excerpt") if payload.get("excerpt") is None else _excerpt(payload["excerpt"])
+        edited = {**article, "title": title, "excerpt": excerpt, "summary": summary, "body": body, "revision": article["revision"] + 1,
                   "status": "VALIDATED" if validate else "DRAFT",
                   "validated_at": datetime.now(timezone.utc).isoformat() if validate else None}
         lease.check()
@@ -347,7 +359,8 @@ def board():
         P.ID_PROPOSAL AS proposal_id,COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.title'),P.TITLE) AS title,
         COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.status'),P.STATUS) AS status,
         CAST(P.UPDATED_AT AS STRING) AS updated_at,
-        JSON_VALUE(P.ARTICLE_STATE,'$.referent.name') AS author_name
+        JSON_VALUE(P.ARTICLE_STATE,'$.referent.name') AS author_name,
+        COALESCE(JSON_VALUE(P.ARTICLE_STATE,'$.excerpt'), SUBSTR(NULLIF(P.ANGLE,''),1,220)) AS excerpt
         FROM `{proposals.TABLE}` P JOIN `{dossiers.TABLE}` D USING (ID_DOSSIER)
         WHERE P.FORMAT='ARTICLE' AND P.STATUS IN ('PENDING','RETAINED','PRODUCED')
           AND NULLIF(D.MERGED_INTO_DOSSIER_ID,'') IS NULL
@@ -361,5 +374,5 @@ def board():
         for item in (json.loads(row["articles"] or "null") or {}).values():
             if item["status"] in {"PENDING", "DEFERRED"}:
                 queued.append({key: item[key] for key in ("dossier_id", "dossier_title", "title", "status")} |
-                              {"week": row["week"], "review_id": row["review_id"]})
+                              {"week": row["week"], "review_id": row["review_id"], "excerpt": item.get("angle", "")[:220]})
     return {"articles": stored, "weekly_suggestions": queued}
