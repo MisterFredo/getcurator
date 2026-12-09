@@ -77,7 +77,12 @@ def generate(dossier_id, proposal_id):
                 text = _text(result["text"])
             except (ValueError, KeyError, TypeError):
                 continue
-            post = {"id": str(uuid4()), "status": "DRAFT", "revision": 1, "text": text,
+            previous_revision = max(
+                ((version.get("linkedin_post") or {}).get("revision", 0)
+                 for version in article.get("previous_versions", [])),
+                default=0,
+            )
+            post = {"id": str(uuid4()), "status": "DRAFT", "revision": previous_revision + 1, "text": text,
                     "article_id": article["id"], "article_revision": article["revision"],
                     "article_url": None, "validated_at": None}
             return _write(dossier_id, proposal_id, article, post, lease)
