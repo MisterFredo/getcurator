@@ -285,7 +285,7 @@ class ProposalInput(BaseModel):
 class ProposalGenerationInput(BaseModel):
     corpus_type: Literal['NEWS','DOCUMENTS','MIXED']='NEWS'
     language: Literal['FR','EN']='FR'
-    formats: list[Literal['STUDY','ARTICLE','POST']]=Field(min_length=1,max_length=3)
+    formats: list[Literal['STUDY','ARTICLE']]=Field(min_length=1,max_length=2)
     instructions: str=Field(default='',max_length=10000)
     opportunity_ids: list[UUID]=Field(default_factory=list)
 
@@ -300,6 +300,8 @@ def get_proposals(dossier_id: UUID):
 
 @router.post('/dossiers/{dossier_id}/proposals')
 def create_proposal(dossier_id: UUID,payload: ProposalInput):
+    if payload.format == "POST":
+        raise HTTPException(422, "Crée le post LinkedIn depuis un article validé.")
     return {'proposals':dossier_action(proposals.edit,str(dossier_id),payload.model_dump())}
 
 @router.post('/dossiers/{dossier_id}/proposals/generate',status_code=202)
@@ -311,6 +313,11 @@ def generate_proposals(dossier_id: UUID,payload: ProposalGenerationInput,backgro
 
 @router.post('/dossiers/{dossier_id}/proposals/{proposal_id}')
 def edit_proposal(dossier_id: UUID,proposal_id: UUID,payload: ProposalInput):
+    if payload.format == "POST" and not any(
+        item["id"] == str(proposal_id) and item["format"] == "POST"
+        for item in dossier_action(proposals.list_proposals, str(dossier_id))
+    ):
+        raise HTTPException(422, "Crée le post LinkedIn depuis un article validé.")
     return {'proposals':dossier_action(proposals.edit,str(dossier_id),payload.model_dump(),str(proposal_id))}
 
 from core.editorial import dossier_search, dossier_search_jobs
@@ -528,3 +535,24 @@ def decide_monday_item(review_id: UUID, kind: Literal["route", "article"], item_
 def list_editorial_articles():
     return dossier_action(article_service.board)
 
+
+
+from core.editorial import linkedin_post_service
+
+
+class LinkedInPostSaveInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=2400)
+    article_url: str = Field(default="", max_length=1024)
+    revision: int = Field(ge=1)
+    validate: bool = False
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/linkedin/generate")
+def generate_linkedin_post(dossier_id: UUID, proposal_id: UUID):
+    return dossier_action(linkedin_post_service.generate, str(dossier_id), str(proposal_id))
+
+
+@router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/linkedin")
+def save_linkedin_post(dossier_id: UUID, proposal_id: UUID, payload: LinkedInPostSaveInput):
+    return dossier_action(linkedin_post_service.save, str(dossier_id), str(proposal_id), payload.model_dump())
