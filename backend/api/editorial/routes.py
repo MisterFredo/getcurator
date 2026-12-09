@@ -482,3 +482,36 @@ class ArticleRegenerateInput(BaseModel):
 @router.post("/dossiers/{dossier_id}/proposals/{proposal_id}/article/regenerate")
 def regenerate_proposal_article(dossier_id: UUID, proposal_id: UUID, payload: ArticleRegenerateInput):
     return dossier_action(article_service.regenerate, str(dossier_id), str(proposal_id), payload.revision)
+
+
+from core.editorial import monday_queue
+
+
+class MondayDecisionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["ACCEPTED", "DEFERRED", "DISMISSED"]
+    dossier_id: UUID | None = None
+    new_dossier: MasterDossierInput | None = None
+    opportunity_ids: list[UUID] | None = None
+
+
+@router.get("/weekly-reviews/{review_id}/monday")
+def get_monday_queue(review_id: UUID):
+    return dossier_action(monday_queue.public, str(review_id))
+
+
+@router.post("/weekly-reviews/{review_id}/monday", status_code=202)
+def prepare_monday_queue(review_id: UUID, background_tasks: BackgroundTasks):
+    state = dossier_action(monday_queue.start, str(review_id))
+    background_tasks.add_task(monday_queue.run, state["week"])
+    return dossier_action(monday_queue.public, str(review_id))
+
+
+@router.post("/weekly-reviews/{review_id}/monday/{kind}/{item_id}")
+def decide_monday_item(review_id: UUID, kind: Literal["route", "article"], item_id: UUID, payload: MondayDecisionInput):
+    destination = {
+        "dossier_id": str(payload.dossier_id) if payload.dossier_id else None,
+        "new_dossier": payload.new_dossier.model_dump() if payload.new_dossier else None,
+    } if payload.dossier_id or payload.new_dossier else None
+    return dossier_action(monday_queue.decide, str(review_id), kind, str(item_id), payload.status, destination,
+                          [str(id) for id in payload.opportunity_ids] if payload.opportunity_ids is not None else None)
