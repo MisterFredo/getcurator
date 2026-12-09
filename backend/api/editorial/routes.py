@@ -46,7 +46,7 @@ class MasterDossierInput(BaseModel):
 
 class DecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    status: Literal["PENDING", "RETAINED", "DISMISSED"]
+    status: Literal["PENDING", "RETAINED", "DEFERRED", "DISMISSED"]
     reason: str | None = Field(default=None, max_length=2000)
     dossier_id: UUID | None = None
     new_dossier: MasterDossierInput | None = None
@@ -199,6 +199,9 @@ class DossierCreate(BaseModel):
 
 class DossierUpdate(DossierCreate):
     status: Literal["ACTIVE","PAUSED","ARCHIVED","DISMISSED"]
+    universe_id: str | None = Field(default=None, min_length=1, max_length=128)
+    referent_user_id: str | None = Field(default=None, min_length=1, max_length=128)
+    monday_followup: bool = False
 
 class DossierContentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -250,7 +253,13 @@ def read_dossier(dossier_id: UUID):
 
 @router.post("/dossiers/{dossier_id}")
 def update_dossier(dossier_id: UUID,payload: DossierUpdate):
-    return dossier_action(dossiers.update,str(dossier_id),payload.title,payload.description,payload.angle,payload.status)
+    settings = payload.model_dump(
+        include={"universe_id", "referent_user_id", "monday_followup"}, exclude_unset=True,
+    )
+    return dossier_action(
+        dossiers.update, str(dossier_id), payload.title, payload.description, payload.angle,
+        payload.status, settings,
+    )
 
 @router.post("/dossiers/{dossier_id}/contents/{content_id}")
 def update_dossier_content(dossier_id: UUID,content_id: UUID,payload: DossierContentUpdate):
