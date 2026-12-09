@@ -14,13 +14,15 @@ type Proposal = {
 };
 type Brief = {reader: string; thesis: string; implications: string};
 type Source = {ref: string; title: string; url?: string | null; page?: number | null};
-type PreviousVersion = {revision: number; title: string; body: string};
+type PreviousVersion = {revision: number; title: string; body: string; summary?: string[]|null};
 type Article = {
   revision: number;
   status: "DRAFT" | "VALIDATED";
   title: string;
   body: string;
   sources: Source[];
+  summary?: string[]|null;
+  referent?: {name?: string|null; organization?: string|null}|null;
   previous_versions?: PreviousVersion[];
 };
 type Response = {proposal: Proposal; article: Article | null};
@@ -34,9 +36,9 @@ function proposalBrief(proposal: Proposal): Brief {
     implications: suggested?.implications ?? ""};
 }
 
-export default function DossierArticles({path, onProduced}: {path: string; onProduced: () => void}) {
+export default function DossierArticles({path, onProduced, initialId = ""}: {path: string; onProduced: () => void; initialId?: string}) {
   const [proposals, setProposals] = useState<Proposal[]>();
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(initialId);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -79,6 +81,8 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   const [brief, setBrief] = useState<Brief>({reader: "", thesis: "", implications: ""});
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [summary, setSummary] = useState(["", ""]);
+  const [preview, setPreview] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -90,6 +94,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
     setResult(response);
     setTitle(response.article?.title ?? "");
     setBody(response.article?.body ?? "");
+    setSummary(response.article?.summary ?? ["", ""]);
   }
 
   useEffect(() => {
@@ -122,8 +127,11 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
     }
   }
 
+  const saved = result?.article;
+  const dirty = !!saved && (title !== saved.title || body !== saved.body ||
+    summary.join("\n") !== (saved.summary ?? ["", ""]).join("\n"));
   const retry = <button type="button" className={button} disabled={busy} onClick={() => {
-    if (result?.article && (title !== result.article.title || body !== result.article.body) &&
+    if (dirty &&
       !window.confirm("Recharger la version enregistrée et abandonner les modifications locales ?")) return;
     setError("");
     setReload(value => value + 1);
@@ -169,7 +177,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   const validated = article.status === "VALIDATED";
   async function regenerate(revision: number) {
     if (pending.current || validated) return;
-    if ((title !== article?.title || body !== article?.body) &&
+    if (dirty &&
       !window.confirm("Les modifications non enregistrées seront perdues. Générer une nouvelle version ?")) return;
     setRegenerating(true);
     try {
@@ -181,7 +189,13 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   function save(validate: boolean) {
     if (busy || validated || !title.trim() || !body.trim()) return;
     if (validate && !window.confirm("Valider cette version de l’article ?")) return;
-    void submit(url, {title, body, revision: article!.revision, validate},
+    const hasSummary = summary.some(sentence=>sentence.trim());
+    if ((validate || hasSummary) && !summary.every(sentence=>sentence.trim())) {
+      setError("Renseigne les deux phrases du Summary.");
+      return;
+    }
+    void submit(url, {title, body, revision: article!.revision, validate,
+      ...(hasSummary ? {summary} : {})},
       validate ? "Article validé." : "Brouillon enregistré.");
   }
   return (
@@ -189,14 +203,31 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
       {alert}
       {notice && <p role="status">{notice}</p>}
       <p className="text-sm text-slate-600">{validated ? "Validé" : "Brouillon"} · Version {article.revision}</p>
+      {article.referent?.name&&<p className="text-sm">Référent : {article.referent.name}{article.referent.organization&&` · ${article.referent.organization}`}</p>}
+      <button type="button" className={button} aria-pressed={preview} onClick={()=>setPreview(value=>!value)}>
+        {preview?"Revenir au texte":"Aperçu mis en page"}
+      </button>
+      {preview ? <div className="space-y-4 rounded-lg border p-5">
+        <h3 className="text-2xl font-semibold">{title}</h3>
+        <SummaryPreview summary={summary}/>
+        <ArticlePreview body={body}/>
+      </div> : <>
       <label className="block">Titre
         <input className={field} maxLength={500} readOnly={validated || busy} value={title}
           onChange={e => setTitle(e.target.value)}/>
       </label>
+      <fieldset className="space-y-2">
+        <legend className="font-semibold">Summary</legend>
+        {summary.map((sentence,index)=><label className="block" key={index}>Phrase {index+1}
+          <input className={field} maxLength={240} readOnly={validated||busy} value={sentence}
+            onChange={event=>setSummary(summary.map((previous,i)=>i===index?event.target.value:previous))}/>
+        </label>)}
+      </fieldset>
       <label className="block">Article (Markdown)
         <textarea className={field} rows={18} maxLength={30000} readOnly={validated || busy} value={body}
           onChange={e => setBody(e.target.value)}/>
       </label>
+      </>}
       <details>
         <summary className="cursor-pointer">Sources du brouillon</summary>
         <ul className="mt-2 space-y-1">
@@ -215,8 +246,8 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
         {[...article.previous_versions].reverse().map(version => (
           <details className="mt-2 rounded border p-3" key={version.revision}>
             <summary className="cursor-pointer">Version {version.revision} · {version.title}</summary>
-            <textarea className={field} aria-label={`Texte de la version ${version.revision}`}
-              value={version.body} rows={12} readOnly/>
+            <SummaryPreview summary={version.summary??[]}/>
+            <ArticlePreview body={version.body}/>
           </details>
         ))}
       </details>}
@@ -231,4 +262,33 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
       </div>}
     </div>
   );
+}
+
+function SummaryPreview({summary}:{summary:string[]}) {
+  const text=summary.filter(sentence=>sentence.trim()).join(" ");
+  return text?<p className="rounded bg-slate-50 p-3 font-semibold">{text}</p>:null;
+}
+
+function inline(text:string) {
+  return text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g).map((part,i)=>{
+    if(part.startsWith("**")&&part.endsWith("**"))return <strong key={i}>{part.slice(2,-2)}</strong>;
+    if(part.startsWith("*")&&part.endsWith("*"))return <em key={i}>{part.slice(1,-1)}</em>;
+    return part;
+  });
+}
+
+function ArticlePreview({body}:{body:string}) {
+  const blocks=body.replace(/\\([*#])/g,"$1").split(/\n\s*\n/);
+  return <div className="space-y-3">{blocks.filter(block=>block.trim()).map((block,i)=>{
+    const lines=block.trim().split("\n");
+    if(lines.every(line=>/^[-*] /.test(line))){
+      return <ul key={i} className="list-disc space-y-1 pl-6">{lines.map((line,j)=><li key={j}>{inline(line.slice(2))}</li>)}</ul>;
+    }
+    if(lines.every(line=>/^\d+\. /.test(line))){
+      return <ol key={i} className="list-decimal space-y-1 pl-6">{lines.map((line,j)=><li key={j}>{inline(line.replace(/^\d+\. /,""))}</li>)}</ol>;
+    }
+    return <div key={i} className="space-y-1">{lines.map((line,j)=>/^#{1,6} /.test(line)
+      ? <h4 key={j} className="pt-2 text-lg font-semibold">{inline(line.replace(/^#{1,6} /,""))}</h4>
+      : <p key={j}>{inline(line)}</p>)}</div>;
+  })}</div>;
 }
