@@ -8,6 +8,7 @@ type Proposal = {
   id: string;
   title: string;
   angle: string;
+  rationale?: string;
   format: string;
   status: string;
   production_type?: string | null;
@@ -15,7 +16,7 @@ type Proposal = {
 };
 type Brief = {reader: string; thesis: string; implications: string};
 type Source = {ref: string; title: string; url?: string | null; page?: number | null};
-type PreviousVersion = {revision: number; title: string; body: string; summary?: string[]|null};
+type PreviousVersion = {revision: number; title: string; body: string; excerpt?: string|null; summary?: string[]|null};
 type Article = {
   revision: number;
   status: "DRAFT" | "VALIDATED";
@@ -23,6 +24,7 @@ type Article = {
   body: string;
   sources: Source[];
   summary?: string[]|null;
+  excerpt?: string|null;
   linkedin_post?: Post|null;
   referent?: {name?: string|null; organization?: string|null}|null;
   previous_versions?: PreviousVersion[];
@@ -83,8 +85,9 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   const [brief, setBrief] = useState<Brief>({reader: "", thesis: "", implications: ""});
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [excerpt, setExcerpt] = useState("");
   const [summary, setSummary] = useState(["", ""]);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -96,6 +99,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
     setResult(response);
     setTitle(response.article?.title ?? "");
     setBody(response.article?.body ?? "");
+    setExcerpt(response.article?.excerpt ?? "");
     setSummary(response.article?.summary ?? ["", ""]);
   }
 
@@ -130,7 +134,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   }
 
   const saved = result?.article;
-  const dirty = !!saved && (title !== saved.title || body !== saved.body ||
+  const dirty = !!saved && (title !== saved.title || body !== saved.body || excerpt !== (saved.excerpt ?? "") ||
     summary.join("\n") !== (saved.summary ?? ["", ""]).join("\n"));
   const retry = <button type="button" className={button} disabled={busy} onClick={() => {
     if (dirty &&
@@ -151,6 +155,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
     }}>
       {alert}
       {notice && <p role="status">{notice}</p>}
+      {result.proposal.rationale&&<p className="text-sm text-slate-600">{result.proposal.rationale}</p>}
       {!hasFullBrief && <button type="button" className={button} disabled={busy} onClick={() => {
         const original = proposalBrief(result.proposal);
         if ((brief.reader !== original.reader || brief.thesis !== original.thesis ||
@@ -191,13 +196,17 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
   function save(validate: boolean) {
     if (busy || validated || !title.trim() || !body.trim()) return;
     if (validate && !window.confirm("Valider cette version de l’article ?")) return;
+    if (article?.excerpt && !excerpt.trim()) {
+      setError("Renseigne l’extrait de l’article.");
+      return;
+    }
     const hasSummary = summary.some(sentence=>sentence.trim());
     if ((validate || hasSummary) && !summary.every(sentence=>sentence.trim())) {
       setError("Renseigne les deux phrases du Summary.");
       return;
     }
     void submit(url, {title, body, revision: article!.revision, validate,
-      ...(hasSummary ? {summary} : {})},
+      ...(hasSummary ? {summary} : {}), ...(excerpt.trim() ? {excerpt:excerpt.trim()} : {})},
       validate ? "Article validé." : "Brouillon enregistré.");
   }
   return (
@@ -212,11 +221,16 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
       {preview ? <div className="space-y-4 rounded-lg border p-5">
         <h3 className="text-2xl font-semibold">{title}</h3>
         <SummaryPreview summary={summary}/>
+        {excerpt&&<p className="text-sm text-slate-600"><strong>Excerpt</strong> · {excerpt}</p>}
         <ArticlePreview body={body}/>
       </div> : <>
       <label className="block">Titre
         <input className={field} maxLength={500} readOnly={validated || busy} value={title}
           onChange={e => setTitle(e.target.value)}/>
+      </label>
+      <label className="block">Excerpt
+        <input className={field} maxLength={220} readOnly={validated||busy} value={excerpt}
+          onChange={event=>setExcerpt(event.target.value)} />
       </label>
       <fieldset className="space-y-2">
         <legend className="font-semibold">Summary</legend>
@@ -249,6 +263,7 @@ function ArticleEditor({url, onProduced}: {url: string; onProduced: () => void})
           <details className="mt-2 rounded border p-3" key={version.revision}>
             <summary className="cursor-pointer">Version {version.revision} · {version.title}</summary>
             <SummaryPreview summary={version.summary??[]}/>
+            {version.excerpt&&<p className="text-sm text-slate-600">{version.excerpt}</p>}
             <ArticlePreview body={version.body}/>
           </details>
         ))}
@@ -280,8 +295,16 @@ function inline(text:string) {
   });
 }
 
+const headingPattern = /^[ \t\u00a0]*(#{1,6})[ \t\u00a0]+(.+)$/;
+
 function ArticlePreview({body}:{body:string}) {
-  const blocks=body.replace(/\\([*#])/g,"$1").split(/\n\s*\n/);
+  const blocks = body
+    .replace(/\r\n?/g, "\n")
+    .replace(/\\([*#])/g, "$1")
+    .replace(/\\(?=\n|$)/g, "")
+    .replace(/(^|\n)([ \t\u00a0]*#{1,6}[ \t\u00a0]+[^\n]+)/g, "$1\n$2\n")
+    .split(/\n[ \t\u00a0]*\n/);
+
   return <div className="space-y-3">{blocks.filter(block=>block.trim()).map((block,i)=>{
     const lines=block.trim().split("\n");
     if(lines.every(line=>/^[-*] /.test(line))){
@@ -290,8 +313,11 @@ function ArticlePreview({body}:{body:string}) {
     if(lines.every(line=>/^\d+\. /.test(line))){
       return <ol key={i} className="list-decimal space-y-1 pl-6">{lines.map((line,j)=><li key={j}>{inline(line.replace(/^\d+\. /,""))}</li>)}</ol>;
     }
-    return <div key={i} className="space-y-1">{lines.map((line,j)=>/^#{1,6} /.test(line)
-      ? <h4 key={j} className="pt-2 text-lg font-semibold">{inline(line.replace(/^#{1,6} /,""))}</h4>
-      : <p key={j}>{inline(line)}</p>)}</div>;
+    return <div key={i} className="space-y-1">{lines.map((line,j)=>{
+      const heading = headingPattern.exec(line);
+      return heading
+        ? <h4 key={j} className="pt-2 text-lg font-semibold">{inline(heading[2].replace(/[ \t]+#+[ \t]*$/, ""))}</h4>
+        : <p key={j}>{inline(line)}</p>;
+    })}</div>;
   })}</div>;
 }
