@@ -297,6 +297,36 @@ def decide(review_id, kind, id, status, destination, selection=None):
                 lease.check()
                 proposals.save(id, data, article_id, origin="AI")
                 item["proposal_id"] = article_id
+                item["draft_status"] = "QUEUED"
         item["status"] = status
         _save(state, lease)
     return public(review_id)
+
+
+def produce_article(week, dossier_id):
+    """Retryable handoff from an accepted item to its deterministic proposal."""
+    from core.editorial import article_service
+
+    state = read(week)
+    item = (state or {}).get("articles", {}).get(dossier_id)
+    if not item or item["status"] != "ACCEPTED" or not item.get("proposal_id"):
+        return
+    try:
+        target = dossiers.resolve_dossier_id(dossier_id)
+        if not target:
+            raise LookupError("Dossier introuvable.")
+        article_service.generate(target, item["proposal_id"], item["brief"])
+        error = None
+    except Exception:
+        log.exception("Monday article generation failed for %s / %s", week, dossier_id)
+        error = "Rédaction interrompue. Reprends-la depuis la file ou la fiche du dossier."
+    try:
+        with Lease(_key(week)) as lease:
+            state = read(week)
+            current = (state or {}).get("articles", {}).get(dossier_id)
+            if current and current.get("proposal_id") == item["proposal_id"]:
+                current["draft_status"] = "FAILED" if error else "COMPLETED"
+                current["draft_error"] = error
+                _save(state, lease)
+    except Busy:
+        log.info("Monday queue busy after article generation for %s / %s", week, dossier_id)
