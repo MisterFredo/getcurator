@@ -18,7 +18,7 @@ from core.touch.search_models import (
 # CONFIGURATION
 # ============================================================
 
-TOUCH_CONSOLIDATION_VERSION = "1.2"
+TOUCH_CONSOLIDATION_VERSION = "1.3"
 
 TOUCH_CONSOLIDATION_ALLOWED_DIMENSIONS = tuple(
     get_args(TouchCoverageDimension)
@@ -717,7 +717,7 @@ def build_touch_consolidation_prompt(
 
         ensure_ascii=False,
 
-        indent=2,
+        separators=(",", ":"),
 
     )
 
@@ -754,7 +754,7 @@ def build_touch_consolidation_prompt(
 
         "Match required_json_schema exactly.\n\n"
 
-        "Return only the required JSON object.\n\n"
+        "Use concise explanations without repeating every content contribution. Preserve all required source assignments and axis coverage. Return only the required JSON object.\n\n"
 
         "INPUT:\n"
 
