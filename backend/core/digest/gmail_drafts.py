@@ -73,6 +73,34 @@ def _content_html(content, source_label, original_source):
             f'{f" · {source_label} {source}" if source else ""}</li>')
 
 
+def _subject(digest, french):
+    start = date.fromisoformat(digest["period_start"])
+    end = date.fromisoformat(digest["period_end"])
+
+    if french:
+        months = (
+            "janvier", "février", "mars", "avril", "mai", "juin",
+            "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+        )
+        first = str(start.day)
+        if (start.year, start.month) != (end.year, end.month):
+            first += f" {months[start.month - 1]}"
+        if start.year != end.year:
+            first += f" {start.year}"
+        last = f"{end.day} {months[end.month - 1]} {end.year}"
+        return f"GetCurator | Votre Digest du {first} au {last}"
+
+    months = (
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
+    first = f"{start.day} {months[start.month - 1]}"
+    if start.year != end.year:
+        first += f" {start.year}"
+    last = f"{end.day} {months[end.month - 1]} {end.year}"
+    return f"GetCurator | Your Digest for {first} – {last}"
+
+
 def render(digest):
     """Return subject, plain text and inline-styled HTML for Gmail."""
     profile = digest["profile"]
@@ -89,7 +117,7 @@ def render(digest):
     title, brief_label, must, nice, why, supporting, source, original, empty = labels
     period = f'{digest["period_start"]} – {digest["period_end"]}'
     identity = " · ".join(profile[key] for key in ("name", "role", "company") if profile.get(key))
-    subject = f"GetCurator | Digest | {period}"
+    subject = _subject(digest, french)
     plain = [title, period, identity]
     html = [
         '<div style="font:14px/1.5 Arial,sans-serif;color:#172530;max-width:680px">',
@@ -219,17 +247,26 @@ def main():
     from core.digest.subject_production_service import read_subject_digest
     from core.user.user_service import get_user_by_id
 
-    parser = argparse.ArgumentParser(description="Créer un brouillon test adressé à la boîte configurée.")
+    parser = argparse.ArgumentParser(description="Créer un brouillon Gmail pour un Digest User.")
     parser.add_argument("digest_id")
+    parser.add_argument(
+        "--real-recipient",
+        action="store_true",
+        help="Utiliser l’adresse email du compte User propriétaire du Digest.",
+    )
     args = parser.parse_args()
     digest = read_subject_digest(args.digest_id)
     if not digest:
         parser.exit(1, "Digest introuvable.\n")
     try:
-        draft_id = create(digest, get_user_by_id(digest["user_id"]) or {}, test=True)
+        draft_id = create(
+            digest,
+            get_user_by_id(digest["user_id"]) or {},
+            test=not args.real_recipient,
+        )
     except DraftAttention as exc:
         parser.exit(1, f"{exc}\n")
-    print(f"Brouillon test créé ou déjà enregistré : {draft_id}")
+    print(f"Brouillon Gmail créé ou déjà enregistré : {draft_id}")
 
 
 if __name__ == "__main__":
