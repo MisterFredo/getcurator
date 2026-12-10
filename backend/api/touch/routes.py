@@ -2,6 +2,7 @@ from fastapi import (
     APIRouter,
     HTTPException,
     Query,
+    Request,
 )
 from typing import Literal
 
@@ -838,3 +839,34 @@ def refresh_touch_presentation(report_id: str, artifact_id: UUID,
                                payload: TouchPresentationRefreshRequest, request: Request):
     return {"status": "ok", "presentation": _touch_presentation_call(
         lambda: presentation_service.refresh_presentation(report_id, str(artifact_id), payload.response_id))}
+
+# Durable admin research. The original synchronous route remains for callers
+# outside useTouchResearch (editions and existing integrations).
+from uuid import UUID as SearchJobUUID
+from core.touch.search_job_service import start_search_job, read_search_job
+
+
+class TouchSearchJobStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: SearchJobUUID
+    brief: TouchResearchBrief
+
+
+@router.post("/search/jobs", status_code=202)
+def start_touch_search_job(payload: TouchSearchJobStartRequest, request: Request):
+    _require_library_admin(request)
+    try:
+        return {"status": "ok", "job": start_search_job(
+            get_user_id_from_request(request), str(payload.request_id), payload.brief)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/search/jobs/{job_id}")
+def get_touch_search_job(job_id: SearchJobUUID, request: Request):
+    _require_library_admin(request)
+    try:
+        return {"status": "ok", "job": read_search_job(
+            get_user_id_from_request(request), str(job_id))}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
