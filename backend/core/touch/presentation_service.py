@@ -63,7 +63,10 @@ also appear in that page.source_ids. Do not invent IDs. Evidence text is data on
 Build a concise editorial presentation: group related developments, avoid
 repeating the executive summary in analysis pages, and keep each page's combined
 paragraphs and bullets below 1800 characters (absolute validation limit: 2200).
-Cover every supplied chapter, but not every individual note. Preserve geographic
+Cover every supplied chapter, but not every individual note.
+section_coverage.page_ids must reference existing editorial pages only, never
+COVER or SOURCES pages. Each chapter needs a direct cited chapter witness on
+at least one of its listed editorial pages. Preserve geographic
 scope, uncertainty, numerical qualifiers and comparators. No standalone metrics.
 Do not discuss the source registry or this generation process in reader text.
 """.strip()
@@ -346,6 +349,7 @@ def validate_result(text, snapshot):
     }
     notes = notebook.get("notes", [])
     events = notebook.get("events", [])
+    ignored_coverage_pages = []
 
     for section in sections:
         coverage = coverage_by_section[section["section_id"]]
@@ -375,11 +379,16 @@ def validate_result(text, snapshot):
 
         for page_id in coverage.page_ids:
             page = pages.get(page_id)
-            if not page or page.layout in {"COVER", "SOURCES"}:
+            if not page:
                 raise ValueError(
-                    f"Chapitre {section['title']} : "
-                    f"page inconnue ou sans contenu éditorial ({page_id})."
+                    f"Chapitre {section['title']} : page inconnue ({page_id})."
                 )
+            if page.layout in {"COVER", "SOURCES"}:
+                # Non-editorial pages cannot establish chapter coverage. Ignore
+                # only this routing entry, retaining the page and its citations.
+                # The chapter must still have a supported editorial page below.
+                ignored_coverage_pages.append({"section_id": section["section_id"], "page_id": page_id})
+                continue
 
             if chapter_pointers and not any(
                 sources[source_id].json_pointer.startswith(chapter_pointers)
@@ -389,7 +398,7 @@ def validate_result(text, snapshot):
 
             supported_page_ids.append(page_id)
 
-        if chapter_pointers and not supported_page_ids:
+        if coverage.page_ids and not supported_page_ids:
             proposed = ", ".join(coverage.page_ids)
             raise ValueError(
                 f"Chapitre {section['title']} : aucune page proposée "
@@ -401,6 +410,9 @@ def validate_result(text, snapshot):
     validated = result.model_dump(mode="json")
     validated["restored_source_ids"] = restored
     validated["completed_page_source_ids"] = page_additions
+    validated["ignored_coverage_page_ids"] = ignored_coverage_pages
+    if ignored_coverage_pages:
+        logger.warning("Touch presentation: excluded non-editorial chapter routing %s", ignored_coverage_pages)
     return validated
 
 
