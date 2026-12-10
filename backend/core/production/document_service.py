@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261210-editorial-comparison-v21"
+NUMERIC_VALIDATOR_REVISION = "20261210-signed-percentages-v22"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -464,6 +464,57 @@ def metric_display_matches(value, display):
     match = matches[0]
     coefficients = numbers_in_quote(match.group("number"))
     return len(coefficients) == 1 and next(iter(coefficients)) * scales[match.group("scale").lower()] == expected
+
+
+def _explicit_percentage_decreases(text):
+    """Negative equivalents of explicitly worded percentage decreases only."""
+    pattern = (
+        r"\b(?:(?:a|ont)\s+(?:diminué|baissé|reculé|chuté)\s+de"
+        r"|(?:recule|reculent|baisse|baissent|diminue|diminuent|chute|chutent)\s+de"
+        r"|(?:baisse|recul|diminution|réduction|chute)\s+de"
+        r"|(?:fell|dropped|declined|decreased)\s+by"
+        r"|(?:decrease|decline|drop|reduction)\s+of)\s+"
+        r"(?P<amount>\d+(?:[.,]\d+)?)\s*(?:%|percent\b|pour\s+cent\b)"
+    )
+    values = set()
+    for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+        # Conservative handling of negated claims: do not infer a decline from
+        # "pas de baisse", "no decline", "sans recul", etc.
+        prefix = re.split(r"[.!?;\n]", text[:match.start()])[-1]
+        if re.search(r"\b(?:pas|sans|aucun|aucune|non|not|never|no)\b", " ".join(prefix.split()[-8:]), re.IGNORECASE):
+            continue
+        values.add(-Decimal(match.group("amount").replace(",", ".")))
+    return values
+
+
+def unsupported_numeric_values(text, quotes):
+    """Presence check with signed-percent equivalence, never absolute-value matching.
+
+    An unsupported negative number can use a verbal decrease witness only if
+    every occurrence of that number in the prose is explicitly a percentage.
+    No saved source or reader-facing text is rewritten.
+    """
+    quotes = list(quotes)
+    allowed = set()
+    for quote in quotes:
+        allowed |= numbers_in_quote(quote)
+    missing = numbers_in_quote(text) - allowed
+    if not any(value < 0 for value in missing):
+        return missing
+    declines = set()
+    for quote in quotes:
+        declines |= _explicit_percentage_decreases(quote)
+    negative_tokens = list(re.finditer(
+        r"(?<![\w.])[-−](?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)(?![\w.])",
+        text,
+    ))
+    for value in list(missing):
+        if value >= 0 or value not in declines:
+            continue
+        occurrences = [match for match in negative_tokens if value in numbers_in_quote(match.group())]
+        if occurrences and all(re.match(r"\s*(?:%|percent\b|pour\s+cent\b)", text[match.end():], re.IGNORECASE) for match in occurrences):
+            missing.remove(value)
+    return missing
 
 
 def chart_value_in_quote(value, quote, unit):
