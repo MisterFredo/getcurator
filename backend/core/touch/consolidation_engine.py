@@ -1,5 +1,8 @@
 import json
 import re
+import logging
+
+logger = logging.getLogger(__name__)
 
 from typing import (
     Optional,
@@ -1232,8 +1235,10 @@ def consolidate_touch_evaluation(
 
         except Exception as exc:
 
-            last_error = str(
-                exc
+            last_error = str(exc)
+            logger.warning(
+                "TOUCH_CONSOLIDATION_RETRY attempt=%s max_attempts=%s error_type=%s error=%s",
+                attempt + 1, max(1, max_attempts), type(exc).__name__, last_error[:2000],
             )
 
             if (
