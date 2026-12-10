@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261210-editorial-enumeration-v20"
+NUMERIC_VALIDATOR_REVISION = "20261210-editorial-comparison-v21"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -311,7 +311,7 @@ def small_cardinals_in_quote(quote):
 
     return result
 def _mask_editorial_enumeration_counts(text):
-    """Mask only a verifiable count of explicitly listed analytical categories.
+    """Mask verifiable analytical list counts and explicit two-sided framing.
 
     This is classification of reader-facing structure, not factual validation.
     Concrete entity counts, rankings and unlisted/ambiguous counts stay checked.
@@ -340,7 +340,27 @@ def _mask_editorial_enumeration_counts(text):
         if len(parts) != count or len(set(parts)) != count or any(not part for part in parts):
             continue
         spans.append(match.span("count"))
-    for start, end in reversed(spans):
+    # A contrast explicitly naming two sides can yield two analytical models
+    # without reporting a measured market count. Do not exclude bare "two
+    # models", concrete entity counts or comparisons with an ambiguous roster.
+    comparison_patterns = (
+        r"\b(?:divergence|contraste|différence|opposition)\s+entre\s+"
+        r"(?P<entities>[^.!?:;\n]{1,120}?)\s+"
+        r"(?:met\s+en\s+évidence|illustre|révèle)\s+"
+        r"(?P<count>deux|2)\s+(?:modèles|approches|logiques|positions)\b",
+        r"\b(?:contrast|difference|divergence)\s+between\s+"
+        r"(?P<entities>[^.!?:;\n]{1,120}?)\s+"
+        r"(?:highlights|illustrates|reveals)\s+"
+        r"(?P<count>two|2)\s+(?:models|approaches|positions)\b",
+    )
+    for expression in comparison_patterns:
+        for match in re.finditer(expression, text, flags=re.IGNORECASE):
+            entities = match.group("entities")
+            sides = [part.strip().casefold() for part in re.split(r"\s+(?:et|and)\s+", entities, flags=re.IGNORECASE)]
+            if (len(sides) == 2 and all(sides) and sides[0] != sides[1]
+                    and not re.search(r"[,/:;()\[\]\d]", entities)):
+                spans.append(match.span("count"))
+    for start, end in sorted(set(spans), reverse=True):
         text = text[:start] + " " * (end - start) + text[end:]
     return text
 
@@ -472,6 +492,8 @@ def chart_value_in_quote(value, quote, unit):
 def validator_diagnostics():
     return {
         "revision": NUMERIC_VALIDATOR_REVISION,
+        "editorial_comparison_probe": sorted(str(value) for value in numbers_in_quote(
+            "La divergence entre A et B met en évidence deux modèles de marché.")),
         "editorial_enumeration_probe": sorted(str(value) for value in numbers_in_quote(
             "L’analyse distingue trois dimensions : accès, panier et paiement.")),
         "launch_sequence_probe": sorted(str(value) for value in numbers_in_quote(
