@@ -2,14 +2,14 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 
-import {
-  searchTouchContents,
-} from "@/lib/touch";
+import { waitForTouchSearch, readPendingTouchSearch, clearPendingTouchSearch } from "@/lib/touch-search-jobs";
+import type { PendingTouchSearch } from "@/lib/touch-search-jobs";
 
 import type {
   TouchCandidateEvaluation,
@@ -45,6 +45,18 @@ export type TouchResearchRequest = {
     TouchResearchInterpretation | null;
 };
 
+
+type SearchRecoveryContext = {
+  request: TouchResearchRequest;
+  conversationHistory: TouchConversationMessage[];
+  selectedContentIds: string[];
+  dismissedContentIds: string[];
+  candidates: TouchContentCandidate[];
+  evaluation: TouchCandidateEvaluation;
+  interpretation: TouchResearchInterpretation | null;
+  consolidation: TouchConsolidation | null;
+  selectionInitialized: boolean;
+};
 
 export type UseTouchResearchResult = {
   loading: boolean;
@@ -264,6 +276,9 @@ export function useTouchResearch():
   ] = useState<string[]>([]);
 
   const selectionInitialized = useRef(false);
+  const activeSearch = useRef<AbortController | null>(null);
+  const resumeStarted = useRef(false);
+  useEffect(() => () => { activeSearch.current?.abort(); activeSearch.current = null; resumeStarted.current = false; }, []);
 
   const restoreResearch = useCallback((
     search: TouchSearchResult,
@@ -339,10 +354,34 @@ export function useTouchResearch():
         const query =
           request.query.trim();
 
-        if (!query || loading) {
+        if (!query || loading || activeSearch.current) {
           return;
         }
 
+        let pending: PendingTouchSearch<SearchRecoveryContext> | null;
+        try { pending = readPendingTouchSearch<SearchRecoveryContext>(); }
+        catch (error) { setError(error instanceof Error ? error.message : "Suivi invalide"); return; }
+        if (pending && pending.brief.query !== query) {
+          setError("Une recherche précédente reste enregistrée. Rechargez la page pour reprendre son suivi.");
+          return;
+        }
+        const base: SearchRecoveryContext = pending?.context ?? {
+          request, conversationHistory, selectedContentIds, dismissedContentIds,
+          candidates, evaluation, interpretation, consolidation,
+          selectionInitialized: selectionInitialized.current,
+        };
+        if (pending) {
+          setCandidates(base.candidates);
+          setEvaluation(base.evaluation);
+          setInterpretation(base.interpretation);
+          setConsolidation(base.consolidation);
+          setSelectedContentIds(base.selectedContentIds);
+          setDismissedContentIds(base.dismissedContentIds);
+          setConversationHistory(base.conversationHistory);
+          selectionInitialized.current = base.selectionInitialized;
+        }
+        const controller = new AbortController();
+        activeSearch.current = controller;
         setLoading(true);
         setError(null);
         setBackendErrors([]);
@@ -358,14 +397,14 @@ export function useTouchResearch():
 
         const nextConversationHistory = [
 
-          ...conversationHistory,
+          ...base.conversationHistory,
 
           userMessage,
 
         ];
 
         const brief:
-          TouchResearchBrief = {
+          TouchResearchBrief = pending?.brief ?? {
 
             query,
 
@@ -419,11 +458,9 @@ export function useTouchResearch():
 
         try {
 
-          const result =
-            await searchTouchContents(
-              brief,
-              "full",
-            );
+          const completed = await waitForTouchSearch(brief, base, controller.signal);
+          if (controller.signal.aborted) return;
+          const result = completed.search;
 
           if (!selectionInitialized.current) {
             const decisions = new Map(
@@ -432,7 +469,7 @@ export function useTouchResearch():
                 decision,
               ]),
             );
-            const dismissed = new Set(dismissedContentIds);
+            const dismissed = new Set(base.dismissedContentIds);
             const defaultIds = result.candidates
               .filter(candidate => {
                 const decision = decisions.get(candidate.content_id);
@@ -499,11 +536,11 @@ export function useTouchResearch():
 
           }
 
-          setConversationHistory(
-            nextConversationHistory
-          );
+          setConversationHistory(nextConversationHistory);
+          clearPendingTouchSearch(completed.requestId);
 
         } catch (caughtError) {
+          if (controller.signal.aborted) return;
 
           console.error(
             "Touch search error",
@@ -521,19 +558,37 @@ export function useTouchResearch():
 
         } finally {
 
-          setLoading(false);
+          if (activeSearch.current === controller) {
+            activeSearch.current = null;
+            setLoading(false);
+          }
 
         }
 
       },
       [
         candidates,
+        evaluation,
+        interpretation,
+        consolidation,
         conversationHistory,
         dismissedContentIds,
         loading,
         selectedContentIds,
       ],
     );
+  useEffect(() => {
+    if (resumeStarted.current) return;
+    resumeStarted.current = true;
+    try {
+      const pending = readPendingTouchSearch<SearchRecoveryContext>();
+      if (pending) void runSearch(pending.context.request);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Suivi de recherche indisponible.");
+    }
+  }, [runSearch]);
+
+
 
   /* =======================================================
      SELECT CONTENT
@@ -720,6 +775,16 @@ export function useTouchResearch():
     useCallback(
       () => {
 
+        // Reset cannot discard an accepted/running request and hide its result.
+        try {
+          if (activeSearch.current || readPendingTouchSearch<SearchRecoveryContext>()) {
+            setError("Une recherche reste enregistrée. Attendez son résultat ou rechargez pour reprendre le suivi.");
+            return;
+          }
+        } catch (error) {
+          setError(error instanceof Error ? error.message : "Suivi invalide");
+          return;
+        }
         selectionInitialized.current = false;
         setLoading(false);
 
