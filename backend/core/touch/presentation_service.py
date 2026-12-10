@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from pydantic import BaseModel, ConfigDict, Field
 from openai import APIStatusError
 from core.production.document_models import DocumentSource, ProductionDocument
-from core.production.document_service import client, validate_against_corpus, numbers_in_quote
+from core.production.document_service import client, validate_against_corpus, numbers_in_quote, unsupported_numeric_values
 from core.touch.notebook_report_service import get_touch_report
 from core.touch import presentation_repository as repo
 from core.touch.presentation_prompt import INSTRUCTIONS
@@ -314,20 +314,13 @@ def validate_result(text, snapshot):
             )
 
         if page.layout not in {"COVER", "SOURCES"}:
-            allowed = set()
-            for source_id in page.source_ids:
-                allowed |= numbers_in_quote(sources[source_id].quote)
-
-            written = numbers_in_quote(
-                " ".join([
-                    page.title,
-                    *page.paragraphs,
-                    *page.bullets,
-                    page.takeaway,
-                    *page.cautions,
-                ])
+            text = " ".join([
+                page.title, *page.paragraphs, *page.bullets,
+                page.takeaway, *page.cautions,
+            ])
+            unsupported_values = unsupported_numeric_values(
+                text, [sources[source_id].quote for source_id in page.source_ids],
             )
-            unsupported_values = written - allowed
             if unsupported_values:
                 values = ", ".join(sorted(str(value) for value in unsupported_values))
                 raise ValueError(
