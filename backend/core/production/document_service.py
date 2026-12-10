@@ -13,7 +13,7 @@ from core.production.repository import get_production
 from core.production.digest_source import DIGEST_INSTRUCTIONS
 
 WORKFLOW = "getcurator_document_v1"
-NUMERIC_VALIDATOR_REVISION = "20261209-launch-sequence-v19"
+NUMERIC_VALIDATOR_REVISION = "20261210-editorial-enumeration-v20"
 WATCH_COVERAGE_LABELS = {
     "/coverage/LINKEDIN_EMPLOYEE": "LinkedIn employee items observed",
     "/coverage/LINKEDIN_CORPORATE": "LinkedIn corporate items observed",
@@ -310,7 +310,43 @@ def small_cardinals_in_quote(quote):
             result.add(Decimal(1))
 
     return result
+def _mask_editorial_enumeration_counts(text):
+    """Mask only a verifiable count of explicitly listed analytical categories.
+
+    This is classification of reader-facing structure, not factual validation.
+    Concrete entity counts, rankings and unlisted/ambiguous counts stay checked.
+    The saved text and citations are never changed.
+    """
+    pattern = re.compile(
+        r"(?:\b(?:synthèse|analyse|lecture|présentation)\s+(?:distingue|identifie|retient)\s+"
+        r"|\b(?:analysis|synthesis|presentation)\s+(?:distinguishes|identifies|outlines)\s+"
+        r"|\bà\s+l[’']intersection\s+de\s+|\bat\s+the\s+intersection\s+of\s+)"
+        r"(?P<count>\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+        r"deux|trois|quatre|cinq|sept|huit|neuf|dix|onze|douze)\s+"
+        r"(?:couches|dimensions|axes|volets|thèmes|questions|layers|dimensions|themes|questions)\b"
+        r"[^:.!?;\n]{0,100}:\s*(?P<items>[^.!?\n]{1,350})(?=[.!?\n]|$)",
+        re.IGNORECASE,
+    )
+    spans = []
+    for match in pattern.finditer(text):
+        token = match.group("count").lower()
+        count = int(token) if token.isdigit() else SMALL_CARDINALS.get(token)
+        items = match.group("items").strip()
+        # Do not infer the contents of a nested list or abbreviations, and never
+        # let an editorial count stand in for quantitative observations.
+        if count is None or not 2 <= count <= 12 or re.search(r"[\d:;/()\[\]]", items):
+            continue
+        parts = [part.strip().casefold() for part in re.split(r",|\s+(?:et|and)\s+", items)]
+        if len(parts) != count or len(set(parts)) != count or any(not part for part in parts):
+            continue
+        spans.append(match.span("count"))
+    for start, end in reversed(spans):
+        text = text[:start] + " " * (end - start) + text[end:]
+    return text
+
+
 def numbers_in_quote(quote):
+    quote = _mask_editorial_enumeration_counts(quote)
     # Ignore sentence-ending periods after numbers,
     # without changing decimal separators.
     quote = re.sub(
@@ -436,6 +472,8 @@ def chart_value_in_quote(value, quote, unit):
 def validator_diagnostics():
     return {
         "revision": NUMERIC_VALIDATOR_REVISION,
+        "editorial_enumeration_probe": sorted(str(value) for value in numbers_in_quote(
+            "L’analyse distingue trois dimensions : accès, panier et paiement.")),
         "launch_sequence_probe": sorted(str(value) for value in numbers_in_quote(
             "Quick commerce as the first channel before wider general trade expansion.")),
         "unit_count_probe": sorted(str(value) for value in numbers_in_quote("un marchand par panier")),
