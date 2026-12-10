@@ -195,6 +195,19 @@ def discovery(job, item):
         item.update(status='RUNNING', message='Collecte en cours.')
 
 
+def _finish_digest(item, account, saved, *, reused):
+    from core.digest import gmail_drafts
+
+    item.pop('uncertain_submission', None)
+    item.update(digest_id=saved['id'], reused=reused)
+    if account.get('PROFILE_TYPE') == 'USER' and gmail_drafts.enabled():
+        try:
+            item['gmail_draft_id'] = gmail_drafts.create(saved, account)
+        except gmail_drafts.DraftAttention as exc:
+            raise Attention(str(exc)) from exc
+    item['status'] = 'DONE'
+
+
 def digest(job, item, persist):
     account = _profile(item)
     if account is None:
@@ -204,8 +217,7 @@ def digest(job, item, persist):
     cutoff = start + timedelta(days=6)
     saved = existing_digest(item, start, cutoff)
     if saved:
-        item.pop('uncertain_submission', None)
-        item.update(status='DONE', digest_id=saved['id'], reused=True)
+        _finish_digest(item, account, saved, reused=True)
         return
     if item.get('uncertain_submission'):
         raise Attention('Interruption pendant la génération synchrone Digest. Aucun résultat complet enregistré ; vérifier avant une nouvelle génération.')
@@ -221,8 +233,7 @@ def digest(job, item, persist):
         if isinstance(exc, PreviewUnavailable):
             _preview_failure(item, exc)
         raise
-    item.pop('uncertain_submission', None)
-    item.update(status='DONE', digest_id=saved['id'], reused=False)
+    _finish_digest(item, account, saved, reused=False)
 
 
 def monthly(job, item, persist):
