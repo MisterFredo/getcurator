@@ -77,7 +77,7 @@ p,li{font-size:13px;line-height:1.55}p{margin:0 0 3mm}ul{padding-left:5mm;margin
 .sources-page .bibliography{columns:3;column-gap:6mm}.sources-page .bibliography li{margin-bottom:2mm}.sources-page p,.sources-page li{font-size:11px;line-height:1.4}.sources-page h1{margin-bottom:4mm}
 .compact{padding:9mm 15mm}.compact .header{padding-bottom:3mm}.compact .eyebrow{margin-top:4mm}.compact h1{font-size:28px;margin:3mm 0 4mm}.compact p{margin-bottom:2mm}.compact .footer{margin-top:3mm;padding-top:2mm}.compact .chart svg{max-height:110px}.compact .metrics{margin-bottom:2mm}.compact .notes{margin-bottom:1mm}.compact .takeaway{padding:2mm 3mm}
 .compact.summary-page .bullets{gap:3mm;margin-bottom:3mm}.compact.summary-page .bullets li{padding:2mm 3mm;margin-bottom:0}.compact.summary-page .metric{padding:2mm 3mm}.compact.summary-page .value{font-size:24px}.compact.summary-page .takeaway{margin-bottom:2mm}.compact.summary-page .notes{font-size:9px}.footer{break-inside:avoid;page-break-inside:avoid}
-.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page) p,.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page) li{font-size:14px;line-height:1.5}
+.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page):not(.compact) p,.monthly-report .sheet:not(.cover):not(.sources-page):not(.summary-page):not(.compact) li{font-size:14px;line-height:1.5}
 .monthly-report .sheet .notes{font-size:10px!important;line-height:1.4}.monthly-report .sheet .complement-label{font-size:10px!important}
 .monthly-report .cover h1{font-size:52px;max-width:235mm;margin-top:7mm;margin-bottom:6mm}
 .monthly-report .cover .eyebrow{margin-top:18mm}.monthly-report .cover .subtitle{font-size:20px;max-width:225mm;margin-bottom:9mm}
@@ -85,7 +85,31 @@ p,li{font-size:13px;line-height:1.55}p{margin:0 0 3mm}ul{padding-left:5mm;margin
 .monthly-report .cover .takeaway{font-size:15px;padding:4mm 6mm;max-width:225mm}
 .monthly-report .cover.compact h1{font-size:38px;margin:4mm 0}.monthly-report .cover.compact .eyebrow{margin-top:8mm}.monthly-report .cover.compact .subtitle{font-size:17px;margin-bottom:4mm}.monthly-report .cover.compact .cover-introduction{padding:4mm 5mm}.monthly-report .cover.compact .cover-introduction p{font-size:12px}.monthly-report .cover.compact .takeaway{font-size:13px;padding:3mm 4mm}
 .complement-label{font-size:10px!important;color:var(--muted);margin-bottom:2mm}.has-mixed .chart{margin-bottom:2mm}.has-mixed .chart svg{max-height:135px}.has-mixed .metrics{margin-bottom:3mm}.has-mixed .metric{padding:2mm 3mm}.has-mixed .value{font-size:24px}.has-mixed .context{margin-top:1mm}
-@page{size:A4 landscape;margin:0}@media print{html,body{background:white}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}p{orphans:3;widows:3}h1,h3{break-after:avoid}}
+/* Monthly fitting overrides must outrank the larger editorial typography. */
+.monthly-report .sheet:not(.cover):not(.sources-page).compact p,.monthly-report .sheet:not(.cover):not(.sources-page).compact li{font-size:12.5px;line-height:1.35}
+.monthly-report .sheet:not(.cover).compact .notes{font-size:9px!important;line-height:1.3;margin-bottom:1mm}
+.monthly-report .sheet:not(.cover).compact h1{font-size:26px;line-height:1.12;margin:3mm 0}
+.monthly-report .sheet:not(.cover).compact .metrics{gap:3mm;margin-bottom:3mm}
+.monthly-report .sheet:not(.cover).compact .metric{padding:2.5mm 3mm}
+.monthly-report .sheet:not(.cover).compact .value{font-size:25px;margin-bottom:1mm}
+.monthly-report .sheet:not(.cover).compact .label{font-size:11px;line-height:1.3}
+.monthly-report .sheet:not(.cover).compact .context{font-size:9.5px;line-height:1.3;margin-top:1mm}
+.monthly-report .sheet:not(.cover).compact .bullets{gap:3mm;margin-bottom:3mm}
+.monthly-report .sheet:not(.cover).compact .bullets li{padding:2mm 3mm;margin-bottom:0}
+.monthly-report .sheet:not(.cover).compact .footer{font-size:9px;margin-top:3mm;padding-top:2mm}
+.monthly-report .sheet:not(.cover):not(.sources-page).compact-tight p,.monthly-report .sheet:not(.cover):not(.sources-page).compact-tight li{font-size:12px;line-height:1.32}
+.monthly-report .sheet:not(.cover).compact-tight{padding:8mm 14mm}
+.monthly-report .sheet:not(.cover).compact-tight .eyebrow{margin-top:3mm}
+.monthly-report .sheet:not(.cover).compact-tight .metrics{margin-bottom:2mm}
+.monthly-report .sheet:not(.cover).compact-tight p{margin-bottom:1.5mm}
+.monthly-report .sheet:not(.cover).compact-tight .takeaway{padding:2mm 3mm}
+.monthly-report .sheet:not(.cover).compact-tight .footer{margin-top:2mm;padding-top:2mm}
+
+@page{size:A4 landscape;margin:0}@media print{html,body{background:white}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}p{orphans:3;widows:3}h1,h3{break-after:avoid}
+.monthly-report .sheet{height:209mm;min-height:209mm;break-inside:avoid;page-break-inside:avoid}
+.monthly-report .sheet.cover{height:210mm;min-height:210mm}
+.monthly-report .footer{break-before:avoid;page-break-before:avoid}
+}
 `;
 
 // Rendering also accepts a live Touch notebook: never invent a saved report version.
@@ -166,6 +190,39 @@ export function buildDocumentHtml(document: RenderableDocument, filename?: strin
   }).join("")}</body></html>`;
 }
 
+export function fitProductionDocumentLayout(doc: Document): { count: number; overflow: number[] } {
+  const sheets = Array.from(doc.querySelectorAll<HTMLElement>(".sheet"));
+  const monthly = doc.body.classList.contains("monthly-report");
+  const view = doc.defaultView;
+  const exceeds = (sheet: HTMLElement) => {
+    const box = sheet.getBoundingClientRect();
+    const pageHeight = box.width * 210 / 297;
+    if (!monthly) return box.height > pageHeight + 3 || sheet.scrollWidth > sheet.clientWidth + 2;
+    // min-height includes unused white space: inspect the actual last block,
+    // including the footer and final cautions, rather than the sheet alone.
+    const style = view?.getComputedStyle(sheet);
+    const bottomPadding = parseFloat(style?.paddingBottom || "0") || 0;
+    const bottomBorder = parseFloat(style?.borderBottomWidth || "0") || 0;
+    let contentBottom = 0;
+    let horizontal = sheet.scrollWidth > sheet.clientWidth + 2;
+    for (const child of Array.from(sheet.children) as HTMLElement[]) {
+      const rect = child.getBoundingClientRect();
+      contentBottom = Math.max(contentBottom, rect.top - box.top + Math.max(rect.height, child.scrollHeight));
+      horizontal = horizontal || child.scrollWidth > child.clientWidth + 2;
+    }
+    // Reserve ~1.6 mm for print rounding and the 209 mm print composition.
+    // The full-height cover has a separately fitted flex footer.
+    const limit = sheet.classList.contains("cover") ? pageHeight + 0.5 : pageHeight - 6;
+    return horizontal || contentBottom + bottomPadding + bottomBorder > limit;
+  };
+  for (const sheet of sheets) {
+    sheet.classList.remove("compact", "compact-tight");
+    if (exceeds(sheet)) sheet.classList.add("compact");
+    if (monthly && !sheet.classList.contains("cover") && exceeds(sheet)) sheet.classList.add("compact-tight");
+  }
+  return { count: sheets.length, overflow: sheets.filter(exceeds).map(sheet => Number(sheet.dataset.page) || sheets.indexOf(sheet) + 1) };
+}
+
 export default function ProductionDocumentPreview({ document, exportContext, sourceMetadata = {}, lockExportContext = false, consolidateSources }: {
   document: ProductionDocument; exportContext?: PdfExportContext;
   sourceMetadata?: ProductionSourceMetadata; lockExportContext?: boolean; consolidateSources?: boolean;
@@ -184,30 +241,28 @@ export default function ProductionDocumentPreview({ document, exportContext, sou
     !combineSources || !hasBibliography || page.layout !== "SOURCES").length;
   const [printedPages, setPrintedPages] = useState(editorialPageCount);
   const html = useMemo(() => buildDocumentHtml(document, filename, naming.language, false, sourceMetadata, combineSources), [document, filename, naming.language, sourceMetadata, combineSources]);
-  const printable = checkedHtml === html && Boolean(filename);
+  const printable = checkedHtml === html && Boolean(filename) && (!combineSources || overflow.length === 0);
 
-  function checkLayout() {
-    const sheets = frame.current?.contentDocument?.querySelectorAll<HTMLElement>(".sheet");
-    if (!sheets) return;
-    setPrintedPages(sheets.length);
-    const exceeds = (sheet: HTMLElement) => {
-      const box = sheet.getBoundingClientRect();
-      return box.height > box.width * 210 / 297 + 3 || sheet.scrollWidth > sheet.clientWidth + 2;
-    };
-    // Try a defined, readable compact composition before showing a warning.
-    // No clipping, hidden content, or arbitrary scaling is used.
-    Array.from(sheets).forEach(sheet => {
-      sheet.classList.remove("compact");
-      if (exceeds(sheet)) sheet.classList.add("compact");
-    });
-    const exceeded = Array.from(sheets).filter(exceeds).map(sheet => Number(sheet.dataset.page));
-    setOverflow(exceeded);
+  async function checkLayout() {
+    const doc = frame.current?.contentDocument;
+    if (!doc) return;
+    await doc.fonts.ready;
+    if (frame.current?.contentDocument !== doc) return;
+    const result = fitProductionDocumentLayout(doc);
+    setPrintedPages(result.count);
+    setOverflow(result.overflow);
     setCheckedHtml(html);
   }
 
-  function printDocument() {
+  async function printDocument() {
     const child = frame.current?.contentWindow;
     if (!child || !filename || !printable) return;
+    const doc = child.document;
+    await doc.fonts.ready;
+    if (frame.current?.contentDocument !== doc) return;
+    const result = fitProductionDocumentLayout(doc);
+    setOverflow(result.overflow);
+    if (combineSources && result.overflow.length) return;
     const previousTitle = window.document.title;
     const printTitle = filename.replace(/\.pdf$/i, "");
     const restore = () => {
@@ -225,7 +280,7 @@ export default function ProductionDocumentPreview({ document, exportContext, sou
   return <section className="rounded-xl border bg-white p-6 space-y-4">
     <h2 className="text-lg font-semibold">Rapport GetCurator — compositions génériques</h2>
     <p className="text-sm text-gray-600">{editorialPageCount} pages éditoriales{checkedHtml === html && printedPages > editorialPageCount ? ` + ${printedPages - editorialPageCount} page(s) de bibliographie` : ""} · A4 paysage · modèle {document.template}. Les contrôles de structure et de provenance ne remplacent pas la relecture des interprétations.</p>
-    {overflow.length > 0 && <p role="alert" className="rounded bg-amber-50 p-3 text-amber-900">Débordement sur les pages {overflow.join(", ")}. Export autorisé : vérifiez le résultat dans l’aperçu d’impression.</p>}
+    {overflow.length > 0 && <p role="alert" className="rounded bg-amber-50 p-3 text-amber-900">Débordement sur les pages {overflow.join(", ")}. {combineSources ? "Export suspendu : le contenu, les réserves et le pied de page doivent tenir ensemble." : "Export autorisé : vérifiez le résultat dans l’aperçu d’impression."}</p>}
     <fieldset disabled={lockExportContext} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
       <legend className="px-1 text-sm font-medium">Nom du fichier PDF</legend>
       <label className="text-sm">Sujet<input className="mt-1 w-full rounded border px-3 py-2" value={naming.subject} maxLength={250} onChange={e => setNaming(current => ({ ...current, subject: e.target.value }))} /></label>
